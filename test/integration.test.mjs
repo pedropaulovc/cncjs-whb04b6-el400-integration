@@ -177,6 +177,9 @@ async function withRealWidgets(t, scenario) {
           apply(target, receiver, args) {
             const socket = Reflect.apply(target, receiver, args);
             socket.on('controller:state', (_, state) => { window.testControllerState = state; });
+            socket.on('workflow:state', state => { window.testWorkflowState = state; });
+            socket.on('sender:status', status => { window.testSenderStatus = status; });
+            socket.on('feeder:status', status => { window.testFeederStatus = status; });
             return socket;
           },
         });
@@ -764,6 +767,47 @@ async function withRealWidgets(t, scenario) {
   await poll(() => workflowState).toBe('idle');
   await poll(() => latestState.status.activeState).toBe('Idle');
   await expect(pendantFrame.locator('#log')).toContainText('Stop completed.');
+
+  // Jogging with the pendant must work while CNCjs pauses a program on M6,
+  // and Start/Pause must resume the remaining program lines afterwards.
+  // Switch back to Step at the current 0x0d dial position first so changing
+  // the rate dial later does not trigger a Continuous feed-override change.
+  await press(0x0f, 0, 0x0d);
+  const m6Loaded = event(socket, 'gcode:load');
+  socket.emit('command', 'SIMULATOR', 'gcode:load', 'm6-jog.nc', ['G21 G91', 'G1 X1 F600', 'M6', 'G1 X2 F600'].join('\n'));
+  await m6Loaded;
+  const beforeM6X = Number(latestState.status.mpos.x);
+  const beforeM6Z = Number(latestState.status.mpos.z);
+  await press(0x03, 0, 0x0d);
+  await poll(() => page.frame({ name: 'pendant' }).evaluate((expectedX) => ({
+    workflow: window.testWorkflowState,
+    senderReady: Boolean(window.testSenderStatus?.hold && window.testSenderStatus?.holdReason?.data === 'M6'
+      && window.testSenderStatus?.received === window.testSenderStatus?.sent),
+    feederReady: !window.testFeederStatus?.hold && !window.testFeederStatus?.pending && (window.testFeederStatus?.queue ?? 0) === 0,
+    activeState: window.testControllerState?.status?.activeState,
+    xReached: Math.abs(Number(window.testControllerState?.status?.mpos?.x) - expectedX) < 1e-3,
+  }), beforeM6X + 1)).toEqual({
+    workflow: 'paused', senderReady: true, feederReady: true, activeState: 'Idle', xReached: true,
+  });
+  await report({ leftDialCode: 0x13, rightDialCode: 0x10, jog: 2 }); // Step, 1 mm per detent.
+  await poll(() => page.frame({ name: 'pendant' }).evaluate((expectedZ) => ({
+    workflow: window.testWorkflowState,
+    activeState: window.testControllerState?.status?.activeState,
+    zReached: Math.abs(Number(window.testControllerState?.status?.mpos?.z) - expectedZ) < 1e-3,
+  }), beforeM6Z + 2)).toEqual({
+    workflow: 'paused', activeState: 'Idle', zReached: true,
+  });
+  assert.equal(workflowState, 'paused', 'M6 jog must keep the paused program intact');
+  await press(0x03, 0, 0x10);
+  await poll(() => ({
+    workflow: workflowState,
+    activeState: latestState.status.activeState,
+    xReached: Math.abs(Number(latestState.status.mpos.x) - (beforeM6X + 3)) < 1e-3,
+    zReached: Math.abs(Number(latestState.status.mpos.z) - (beforeM6Z + 2)) < 1e-3,
+  })).toEqual({
+    workflow: 'idle', activeState: 'Idle', xReached: true, zReached: true,
+  });
+
   assert.deepEqual(browserErrors, [], 'LinuxCNC-style pendant controls must run without browser errors');
   const portClosed = event(socket, 'serialport:close');
   socket.emit('close', 'SIMULATOR');

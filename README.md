@@ -116,7 +116,7 @@ npm start
 
    WebHID drops the pendant whenever the browser window loses focus. On Windows,
    use the sidecar instead: download `Whb04bSidecar.exe` from the pendant's
-   [v3.3.0 release](https://github.com/pedropaulovc/cncjs-pendant-whb04b-6/releases/tag/v3.3.0),
+   [v3.3.1 release](https://github.com/pedropaulovc/cncjs-pendant-whb04b-6/releases/tag/v3.3.1),
    run it (it lives in the tray), then set **Pendant settings → Pendant link** to
    **Sidecar**. The pendant then keeps working while CNCjs is unfocused or
    minimized. Its `--simulate` flag gives a simulated pendant for practice.
