@@ -764,6 +764,30 @@ async function withRealWidgets(t, scenario) {
   await poll(() => workflowState).toBe('idle');
   await poll(() => latestState.status.activeState).toBe('Idle');
   await expect(pendantFrame.locator('#log')).toContainText('Stop completed.');
+
+  // Jogging with the pendant must work while CNCjs pauses a program on M6,
+  // and Start/Pause must resume the remaining program lines afterwards.
+  const m6Loaded = event(socket, 'gcode:load');
+  socket.emit('command', 'SIMULATOR', 'gcode:load', 'm6-jog.nc', ['G21 G91', 'G1 X1 F600', 'M6', 'G1 X2 F600'].join('\n'));
+  await m6Loaded;
+  const beforeM6X = Number(latestState.status.mpos.x);
+  const beforeM6Z = Number(latestState.status.mpos.z);
+  await press(0x03, 0, 0x0f);
+  await poll(() => workflowState).toBe('paused');
+  await poll(() => senderState.hold && senderState.holdReason?.data === 'M6' && senderState.received === senderState.sent).toBe(true);
+  await poll(() => latestState.status.activeState).toBe('Idle');
+  await poll(() => Number(latestState.status.mpos.x)).toBeCloseTo(beforeM6X + 1, 3);
+  await press(0x0f, 0, 0x10); // Step, 1 mm per detent.
+  await report({ leftDialCode: 0x13, rightDialCode: 0x10, jog: 2 });
+  await poll(() => Number(latestState.status.mpos.z)).toBeCloseTo(beforeM6Z + 2, 3);
+  await poll(() => latestState.status.activeState).toBe('Idle');
+  assert.equal(workflowState, 'paused', 'M6 jog must keep the paused program intact');
+  await press(0x03, 0, 0x10);
+  await poll(() => workflowState).toBe('idle');
+  await poll(() => latestState.status.activeState).toBe('Idle');
+  await poll(() => Number(latestState.status.mpos.x)).toBeCloseTo(beforeM6X + 3, 3);
+  await poll(() => Number(latestState.status.mpos.z)).toBeCloseTo(beforeM6Z + 2, 3);
+
   assert.deepEqual(browserErrors, [], 'LinuxCNC-style pendant controls must run without browser errors');
   const portClosed = event(socket, 'serialport:close');
   socket.emit('close', 'SIMULATOR');
