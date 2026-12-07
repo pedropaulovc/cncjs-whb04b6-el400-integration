@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 380" width="780" height="380" font-family="Segoe UI, Arial, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#222"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="780" height="380" fill="#fff"/>
+
+  <!-- Panel 1 -->
+  <g>
+    <text x="10" y="20" font-weight="bold" font-size="14">1. Macro 0: Z zero + setter reference</text>
+    <text x="10" y="42" fill="#333">a) slow touch on the stock → G54 Z = trigger</text>
+    <text x="10" y="58" fill="#333">b) slow touch on the setter →</text>
+    <text x="24" y="74" fill="#333">R = setter trigger − G54 Z (stored in G59.3 Z)</text>
+    <line x1="10" y1="340" x2="370" y2="340" stroke="#222" stroke-width="2"/>
+    <text x="12" y="358" fill="#555">table</text>
+    <rect x="30" y="240" width="170" height="100" fill="#e6d3b3" stroke="#222"/>
+    <text x="36" y="258" fill="#1565c0" font-weight="bold">work Z0 = stock top</text>
+    <text x="80" y="320">stock</text>
+    <rect x="268" y="282" width="36" height="58" fill="#cfd8dc" stroke="#222"/>
+    <rect x="279" y="270" width="14" height="12" fill="#90a4ae" stroke="#222"/>
+    <text x="256" y="358">toolsetter</text>
+    <!-- spindle with 3D probe on stock -->
+    <rect x="135" y="95" width="40" height="85" fill="#bbb" stroke="#222"/>
+    <rect x="151" y="180" width="8" height="54" fill="#666" stroke="#222"/>
+    <circle cx="155" cy="236" r="4" fill="#c62828" stroke="#222"/>
+    <text x="70" y="140">spindle</text>
+    <!-- same tool over the setter (dashed) -->
+    <rect x="266" y="126" width="40" height="85" fill="none" stroke="#222" stroke-dasharray="5 4"/>
+    <rect x="282" y="211" width="8" height="54" fill="none" stroke="#222" stroke-dasharray="4 3"/>
+    <circle cx="286" cy="267" r="4" fill="none" stroke="#c62828"/>
+    <line x1="20" y1="240" x2="340" y2="240" stroke="#1565c0" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <line x1="225" y1="270" x2="340" y2="270" stroke="#2e7d32" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <line x1="240" y1="242" x2="240" y2="268" stroke="#222" marker-start="url(#a)" marker-end="url(#a)"/>
+    <text x="224" y="262" fill="#2e7d32" font-weight="bold">R</text>
+  </g>
+
+  <!-- Panel 2 -->
+  <g transform="translate(400,0)">
+    <text x="10" y="20" font-weight="bold" font-size="14">2. Macro 5: measure a new, longer tool</text>
+    <text x="10" y="42" fill="#333">tool sticks out Δ further → touches Δ higher</text>
+    <text x="10" y="58" fill="#333">new G54 Z = setter trigger − R</text>
+    <text x="10" y="74" fill="#333">→ Z0 moves Δ and stays on the stock top</text>
+    <line x1="10" y1="340" x2="370" y2="340" stroke="#222" stroke-width="2"/>
+    <rect x="30" y="240" width="170" height="100" fill="#e6d3b3" stroke="#222"/>
+    <text x="36" y="258" fill="#1565c0" font-weight="bold">work Z0 still = stock top</text>
+    <text x="80" y="320">stock</text>
+    <rect x="268" y="282" width="36" height="58" fill="#cfd8dc" stroke="#222"/>
+    <rect x="279" y="270" width="14" height="12" fill="#90a4ae" stroke="#222"/>
+    <text x="256" y="358">toolsetter</text>
+    <!-- spindle with longer end mill on the setter -->
+    <rect x="266" y="96" width="40" height="85" fill="#bbb" stroke="#222"/>
+    <rect x="281" y="181" width="10" height="89" fill="#444" stroke="#222"/>
+    <!-- spindle bottom: before (probe) vs now -->
+    <line x1="232" y1="211" x2="320" y2="211" stroke="#888" stroke-dasharray="4 3"/>
+    <line x1="232" y1="181" x2="320" y2="181" stroke="#888" stroke-dasharray="4 3"/>
+    <line x1="245" y1="183" x2="245" y2="209" stroke="#222" marker-start="url(#a)" marker-end="url(#a)"/>
+    <text x="236" y="200" text-anchor="end" font-weight="bold">Δ</text>
+    <text x="226" y="178" text-anchor="end" fill="#555" font-size="12">spindle now Δ higher</text>
+    <line x1="20" y1="240" x2="250" y2="240" stroke="#1565c0" stroke-width="1.5" stroke-dasharray="6 4"/>
+  </g>
+</svg>
