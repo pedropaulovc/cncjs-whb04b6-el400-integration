@@ -1,9 +1,9 @@
 (Z ZERO + SETTER REFERENCE - 3D PROBE ONLY. A cutter does not trigger on the stock and would plunge into it)
 (Start with the probe 3-8 mm above the stock top, over the spot to zero)
-(Then TAP THE STYLUS within 30 s: it proves the probe is plugged in before it searches toward the stock)
+(Then TAP THE STYLUS within about 25 s: it proves the probe is plugged in before it searches toward the stock)
 M5
 G21 G94 G90 G49 G54
-(Tap gate: Z creeps up, at most 5 mm in about 30 s, until the stylus is tapped. No tap = ALARM 5 and nothing else moves)
+(Tap gate: Z creeps up, at most 5 mm in about 25 s, until the stylus is tapped. No tap = ALARM 5 and nothing else moves)
 G91 G38.2 Z5 F10
 G4 P2
 (Touch the stock: fast search max 20 mm, back off 2 mm, slow touch)

@@ -81,12 +81,12 @@ Print [probing-manual.pdf](probing-manual.pdf), or read it here.
 - [ ] **Tool Change Policy** is **Ignore M6 commands (Default)**.
 - [ ] **1 Probe status:** the pin lines match, `TLO` is 0, and after a reference G59.3 Z is not 0 and **G59.3 X equals G54 Z**.
 - [ ] **Setter top is clean.** A chip on the button adds its thickness one-for-one to the next tool length.
-- [ ] **6 Setter press test**, daily, before the first tool measurement:
-  - Z moves to −12 at the current XY, then creeps up for about 25 s.
-  - Press the setter plunger once. The Probe widget shows **Touch detected: Toolsetter**, Z stops, and the macro ends.
+- [ ] **6 Setter press test**, daily, before the first tool measurement. Run it over the setter, e.g. right after **4 Tool change: go**:
+  - Z moves up to −12 at the current XY, then creeps up for about 25 s.
+  - Press the setter plunger once. Z stops, the console shows `[PRB:…:1]`, and the macro ends without an alarm.
   - If you get ALARM 5 instead, the setter did not respond. Don't measure tools until it's fixed: a setter that never triggers would let the next measurement drive the tool into it at F800.
 
-  ![Toolsetter touch indicator](img/fig-toolsetter-touch.png)
+  ![Setter press test output](img/fig-console-press.png) ![Toolsetter touch indicator](img/fig-toolsetter-touch.png)
 
 - [ ] **Setter repeatability** (weekly, or when in doubt): with any tool in, run **2 Setter check**. The three slow `PRB` Z values must agree within **0.01 mm**.
   - End mill, 2026-12-06: −347.038 three times.
@@ -110,7 +110,7 @@ The 3D probe has no separate daily test. Macro 0 tests it right before it probes
    - up to Z −5, over the setter, down to −85, then a search at F800, a 2 mm back-off and a slow touch at F30;
    - **R** is stored in G59.3 Z and the G54 Z copy in G59.3 X; up to −5.
 4. Check the `$#` lines at the end of the console: G59.3 Z is not 0, and **G59.3 X equals G54 Z**.
-   - Example from 2026-12-06: G54 Z −259.244, and G59.3 = −259.244, 0, −30.681, so the setter trigger was 30.681 mm below the stock top.
+   - Example from 2026-12-07, with the probe held in the drill chuck: stock trigger −180.594 became G54 Z; setter trigger −211.238; G59.3 = −180.594, 0, −30.644, so the setter trigger was 30.644 mm below the stock top. The day before, 14 mm further along X, it was 30.681; stock that isn't perfectly flat moves R by a few hundredths.
    - `PRB` lines can appear one line below the command that caused them. That is just CNCjs's console ordering.
 
 ![Macro 0 output](img/fig-console-zero.png)
@@ -127,11 +127,13 @@ The 3D probe has no separate daily test. Macro 0 tests it right before it probes
    At the top of the console you'll see `G91 G38.2 Z0.1 F10` followed by `ok`. That line sits inside the interlock. The controller acknowledges it and skips it when the reference is valid.
 4. Check the result. G54 Z should change by the length difference between the old and new tool. A longer tool makes G54 Z higher (less negative); a shorter one makes it lower. Live examples:
 
-   | Tool in | Setter trigger | Compared with the previous tool | New G54 Z |
+   | Day, R | Tool in | Setter trigger | New G54 Z |
    | --- | --- | --- | --- |
-   | 3D probe (reference) | −289.925 | — | −259.244 |
-   | End mill | −347.038 | 57.11 mm **shorter** than the probe | −316.356 (= −347.038 + 30.681) |
-   | 13/32 jobber drill in chuck | −196.181 | 150.86 mm **longer** than the end mill | −165.500 (= −196.181 + 30.681) |
+   | 12-06, R −30.681 | 3D probe (reference) | −289.925 | −259.244 |
+   | 12-06 | End mill, 57.11 mm **shorter** than the probe | −347.038 | −316.356 (= −347.038 + 30.681) |
+   | 12-07 | 13/32 jobber drill in chuck, 150.86 mm **longer** than the end mill | −196.181 | −165.500 (= −196.181 + 30.681) |
+   | 12-07, R −30.644 | 3D probe in the drill chuck (reference) | −211.238 | −180.594 |
+   | 12-07 | Jobber drill, re-seated in the chuck | −196.056 | −165.412 (= −196.056 + 30.644) |
 
    Measuring the same end mill a second time changed G54 Z by 0.000.
 
@@ -142,7 +144,7 @@ The 3D probe has no separate daily test. Macro 0 tests it right before it probes
 1. Jog the cutter over the spot that macro 0 probed and send `G0 Z10`. That leaves room if Z0 turned out wrong.
 2. Jog down in small steps until the tool is about 1 mm above the stock.
 3. Slide paper of known thickness under the cutter. Step Z down **0.01** at a time until the paper just drags.
-4. **Work Z** (Axes widget, or the EL400) should read the paper thickness within about **0.02**. On 2026-12-06 it read 0.068 with 0.06 mm paper, an error of 0.008 mm.
+4. **Work Z** (Axes widget, or the EL400) should read the paper thickness within about **0.02**. With 0.06 mm paper it read 0.068, an error of 0.008 mm, both times: the end mill on 2026-12-06 and the 184 mm jobber drill on 2026-12-07.
 
 ![Axes widget during the paper test](img/fig-dro-paper.png)
 
@@ -198,10 +200,10 @@ After every fix in this table, run **1 Probe status** before anything else.
 ```gcode
 (Z ZERO + SETTER REFERENCE - 3D PROBE ONLY. A cutter does not trigger on the stock and would plunge into it)
 (Start with the probe 3-8 mm above the stock top, over the spot to zero)
-(Then TAP THE STYLUS within 30 s: it proves the probe is plugged in before it searches toward the stock)
+(Then TAP THE STYLUS within about 25 s: it proves the probe is plugged in before it searches toward the stock)
 M5
 G21 G94 G90 G49 G54
-(Tap gate: Z creeps up, at most 5 mm in about 30 s, until the stylus is tapped. No tap = ALARM 5 and nothing else moves)
+(Tap gate: Z creeps up, at most 5 mm in about 25 s, until the stylus is tapped. No tap = ALARM 5 and nothing else moves)
 G91 G38.2 Z5 F10
 G4 P2
 (Touch the stock: fast search max 20 mm, back off 2 mm, slow touch)
@@ -341,10 +343,13 @@ FluidNC won't probe slower than about 12 mm/min, measured: 1 mm took 5 s at both
 | Interlock with no reference stored | ALARM:5 after +0.1 mm; homing kept after Unlock |
 | Macro 0 → 4 → swap → 5, live (end mill) | G54 Z −259.244 → −316.356, as calculated |
 | Macro 5 repeated on the same end mill | G54 Z unchanged (0.000) |
-| Paper test, 0.06 mm paper | Work Z 0.068, an error of 0.008 mm |
-| Macro 5 with the jobber drill, search from −85 at F800 (2026-12-07) | trigger −196.181; G54 Z −316.356 → −165.500, as calculated; 27 s total |
+| Paper test, 0.06 mm paper, end mill (12-06) | Work Z 0.068, an error of 0.008 mm |
+| Macro 5 with the jobber drill, search from −85 at F800 (12-07) | trigger −196.181; G54 Z −316.356 → −165.500, as calculated; 27 s total |
 | Macro 2 with the jobber drill | −196.181 / −196.175 / −196.175 |
 | Interlock `OR` condition and `G49`, on the controller | both accepted by FluidNC 4.1.1 and passed through unchanged by CNCjs |
-| Tap gate | probe tap stopped the creep (`PRB … :1`); no touch gave ALARM:5 |
+| Macro 6 setter press test (12-07) | press stopped the creep at −10.806 (`PRB … :1`), no alarm |
+| Macro 0 tap gate (12-07) | no tap: ALARM:5 after the 5 mm creep, nothing else moved; with a tap: triggered at −170.994, then the full sequence ran |
+| Full run 6 → 0 → 4 → swap → 5 after a controller restart and re-homing (12-07) | R −30.644; drill G54 Z −165.412 (= −196.056 + 30.644); 29 s for macro 5 |
+| Paper test, 0.06 mm paper, jobber drill (12-07) | Work Z 0.068, an error of 0.008 mm |
 | M6 in a program | CNCjs paused with the "M6 Tool Change" banner; macros ran while paused; Resume finished the program |
 | CNCjs Custom Probing commands | Erased on every page load (3/3), so that mode is not used |
