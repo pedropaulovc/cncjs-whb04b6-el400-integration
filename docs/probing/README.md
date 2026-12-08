@@ -1,7 +1,7 @@
 # Probing and tool changes: operator manual
 
 For Pedro's router: FluidNC 4.1.1 and CNCjs 1.11.5, with a XUNKUANER WP-500 3D probe and a Bobbercycle toolsetter.
-Version 2026-12-08. The procedure, numbers and screenshots come from live runs on the machine from 2026-12-06 to 2026-12-08.
+Version 2026-12-07. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07.
 
 | Item | Value |
 | --- | --- |
@@ -9,7 +9,7 @@ Version 2026-12-08. The procedure, numbers and screenshots come from live runs o
 | 3D probe | `Pn:P`, normally open, jack P5, `probe/pin: gpio.5:low:pu` |
 | Toolsetter | `Pn:T`, normally closed, Z jack P21, `probe/toolsetter_pin: gpio.21:pu` |
 | Toolsetter position (machine) | X −531.006, Y −150.781 |
-| Travel height for every XY move | machine Z −5 |
+| Travel height for every Tool change XY move | machine Z −5 |
 | Tool swap height, also where the setter search starts | machine Z −85, over the setter |
 | Setter search | down from −85 at F800 for up to 265 mm, back off 2 mm, then a slow touch at **F30** |
 | Stock search (Z zero) | down at F150 for up to 20 mm, back off 2 mm, then a slow touch at **F30** |
@@ -107,7 +107,7 @@ Version 2026-12-08. The procedure, numbers and screenshots come from live runs o
   - **Setter: failed** with "That was the 3D probe, not the setter." and "The 3D probe stopped Z, not the setter, so the setter is not proven." A bumped stylus stops the creep too. Run it again pressing only the setter plunger.
   - **Setter: failed** after ALARM 5: "ALARM 5 means the setter did not respond: do not measure tools until it is fixed." A setter that never triggers would let the next measurement drive the tool into it at F800.
   - **Setter: not verified** with "The press test ended without an alarm, but the widget did not see which input fired": the widget sees status only about every 250 ms. Run it again, holding the plunger until Z stops.
-  - The setter goes back to **not verified** when the page is reloaded, the connection to CNCjs drops, the port is closed or reopened, the controller is reset, or a setter search does not finish (alarm, Stop, error, lost connection).
+  - The setter goes back to **not verified** when the page is reloaded, the port is closed or reopened, or the controller is reset, and when an alarm, Stop, error or lost connection ends a step **after its setter search was sent**. An alarm before the setter search leaves it **passed**: Measure tool's interlock alarm and Z zero's tap-gate alarm both come first.
 
   ![Setter press test](img/fig-widget-press.png)
 
@@ -147,8 +147,6 @@ The 3D probe has no separate daily test. **Z zero + setter reference** tests it 
    - In the console, `PRB` lines can appear one line below the command that caused them. That is just CNCjs's console ordering.
 
 ![Tap prompt](img/fig-widget-tap.png)
-
-![Z zero + setter reference, console](img/fig-console-zero.png)
 
 **Step 3. First cutter.**
 
@@ -225,7 +223,7 @@ The program continues from the head parked at Z −5 over the setter. The widget
 - **G54 only.** The widget reads and writes G54 (`P1`, `#5223`).
 - **Don't edit G59.3 by hand.** It holds the setter reference.
 - **After any alarm:** Unlock, then click **Status** right away, before any jog, MDI line or other step. An alarm in the middle of a step can leave relative mode (G91) or a probe motion mode (G38.2) active; Status restores `G21 G94 G90 G49` and switches back to `G0`.
-- **Stop** (red, while a step runs) clears the rest of the step and puts the machine in feed hold; reset or resume it from CNCjs.
+- **Stop** (red, while a step runs) clears the rest of the step and puts the machine in feed hold. Resuming from the hold finishes the motion that was running, e.g. a setter search going down: to abort it, use **Reset** in CNCjs. Afterwards: Unlock if needed, then **Status** (it restores `G90` and `G21` and switches back to `G0`; the stopped step may have left `G91` or `G38.2`), then the **Setter press test** again if the Setup line shows **Setter: not verified**.
 
 ## 7. Troubleshooting
 
@@ -237,15 +235,15 @@ The interlock alarm (first row) looks like this in the console:
 
 | What you see | Meaning | Fix |
 | --- | --- | --- |
-| Measure tool: "ALARM 5 right after the interlock (head at machine Z -4.9) means work Z0 changed after the reference, or none is stored" | Interlock: work Z0 changed after the last reference, or no reference was ever stored. Offsets unchanged. | Unlock, Status. Then either run **Z zero + setter reference** again with the 3D probe, or put back the tool that set Z0 and click **Setter reference with current tool**. |
-| Z zero + setter reference: "ALARM 5 before the stock was touched means no tap within the gate, or the probe is unplugged or its battery is flat." | Tap gate: no tap within about 25 s | Unlock, Status, plug in or change the CR2032, and run it again. |
+| Measure tool: "ALARM 5 right after the interlock (head at machine Z -4.9) means work Z0 changed after the reference, or none is stored" | Interlock: work Z0 changed after the last reference, or no reference was ever stored. Offsets unchanged. The setter search was never sent, so the setter stays **passed**. | Unlock, Status. Then either run **Z zero + setter reference** again with the 3D probe, or put back the tool that set Z0 and click **Setter reference with current tool**. |
+| Z zero + setter reference: "ALARM 5 before the stock was touched means no tap within the gate, or the probe is unplugged or its battery is flat." | Tap gate: no tap within about 25 s. The setter stays **passed**. | Unlock, Status, plug in or change the CR2032, and run it again. |
 | Setter press test: **Setter: failed**, "That was the 3D probe, not the setter." | The stylus stopped the creep, not the setter | Run it again pressing only the setter plunger. |
 | Setter press test: **Setter: failed**, "ALARM 5 means the setter did not respond: do not measure tools until it is fixed." | The setter didn't respond to the press | Unlock, Status. Check the setter and its wiring before measuring any tool; see Appendix A. |
 | Setter reference, Measure or Setter check: "ALARM 5 in a setter search means nothing triggered: check the tool is over the setter, then run the Setter press test." | Nothing triggered within 265 mm of −85: the tool isn't over the setter, or the setter didn't respond. The setter goes back to **not verified**. | Unlock, Status, find the cause, then run **Setter press test**. |
 | `ALARM:4` at the start of a probe move; before sending, "An input already reads touched: the probe move will refuse to start (ALARM 4)." | An input was already triggered: setter unplugged, stylus still deflected or resting on something, or chips on the setter | Clear the cause, check the indicator reads **No touch**, then Unlock and Status. |
 | "Toolsetter reads touched at rest: setter unplugged or its wire broken. Every probe move will refuse to start (ALARM 4)." | The setter circuit is open: unplugged cable or broken wire | Plug it in or repair it. Probing is blocked until then; see Appendix A. |
 | "3D probe reads touched at rest: stylus deflected or resting on something. Every probe move will refuse to start (ALARM 4)." | The stylus is bent over, or touching the work | Jog it clear, check the indicator reads **No touch**. |
-| "The toolsetter fired during the tap gate, not the 3D probe, so the probe is not proven: stopped before the stock search." | Something pressed the setter during Z zero's tap gate | The machine is in feed hold: reset it from CNCjs, Status, then run Z zero again. |
+| "The toolsetter fired during the tap gate, not the 3D probe, so the probe is not proven: stopped before the stock search." | Something pressed the setter during Z zero's tap gate | The machine is in feed hold: Reset in CNCjs, Unlock if needed, Status, then **Setter press test** (the reset leaves the setter **not verified**), then run Z zero again. |
 | "The connection to CNCjs was lost. … did not finish." | The widget's tab lost its connection to CNCjs. The step may still be running in CNCjs. | Check where the machine is and what the console says, then Status before any other step. Run the Setter press test again if the setter reads **not verified**. |
 | A jog ends in a soft-limit alarm | The jog target was beyond machine travel (Z runs from −356 to 0), e.g. a 100 mm step | Unlock, choose a smaller step. Homing is kept. |
 
@@ -281,18 +279,22 @@ The ball acts a little smaller than it is, and by how much depends on the feed. 
 5. Enter it under Zero → Settings → **Effective tip diameter**.
 6. Check: **X** from **BL**, then **Status**, and note G54 X; **X** from **BR**, **Status** again. The G54 X difference should equal W within 0.01 mm. The last routine leaves X0 on the right face: set X0 for the job again.
 
-From the console instead, one face at a time (here the left face; for the right face use `X-15`, `X2` and `X-5`):
+From the console instead, one face at a time (here the left face):
 
 ```
+M5
+G21 G94
 G91 G38.2 X15 F100
 G0 X-2
 G38.2 X5 F30
 (print,X=#5061)
+G91 G0 X-2
+G90 G0
 ```
 
-The `(print,…)` output only shows in FluidNC's WebUI: CNCjs strips comments, so from CNCjs read the `[PRB:…]` line of the F30 touch instead. Send `G90` afterwards.
+For the right face use `X-15`, `X2`, `X-5` and `X2`. The `(print,…)` output only shows in FluidNC's WebUI: CNCjs strips comments, so from CNCjs read the `[PRB:…]` line of the F30 touch instead. The last two lines clear the face and leave `G90 G0`; if a line fails, click **Status** instead.
 
-Live result 2026-12-08, WP-500 with its stock M4 × 30 stylus and φ3 ruby ball (mic'd 0.1184″ ≈ 3.007 mm), 0.950″ = 24.130 mm gauge block:
+Live result 2026-12-07, WP-500 with its stock M4 × 30 stylus and φ3 ruby ball (mic'd 0.1184″ ≈ 3.007 mm), 0.950″ = 24.130 mm gauge block:
 
 | | Slow triggers (machine X) |
 | --- | --- |
@@ -304,7 +306,14 @@ Live result 2026-12-08, WP-500 with its stock M4 × 30 stylus and φ3 ruby ball 
 
 ## Appendix C: macro fallback
 
-Use the CNCjs macros only when the Probe widget is unavailable. They send the same G-code as the widget's buttons with default settings, but nothing locks the setter buttons, prompts or reads the result: run **6 Setter press test** yourself, watch the touch indicator, and read the `$#` lines in the console.
+Use the CNCjs macros only when the Probe widget is unavailable. They send the same G-code as the widget's buttons with default settings, but nothing locks the setter buttons, prompts or reads the result: run **6 Setter press test** yourself and read the `$#` lines in the console.
+
+Without the widget there is no touch indicator, and `[PRB:…:1]` in the console appears for either input. So during macro 6, prove that the setter fired in one of two ways:
+
+- watch FluidNC's WebUI at http://192.168.10.75: its status line shows `Pn:T` while the plunger is pressed; or
+- unplug the 3D probe cable first, so that only the setter can stop the creep.
+
+Macro 6's comment says "The Probe widget must show Toolsetter"; with the widget unavailable, use one of these checks instead.
 
 | Widget button | Macro |
 | --- | --- |
@@ -505,4 +514,4 @@ FluidNC won't probe slower than about 12 mm/min, measured: 1 mm took 5 s at both
 | Widget Z zero + setter reference | R −30.650 |
 | Widget Go to tool change + Measure tool, same tool | G54 Z changed by 0.000 |
 | Setter lock | **Setter: failed** kept the four setter buttons off; **Setter: passed** turned them on |
-| Trigger-based X zero on the 24.130 mm gauge block (2026-12-08) | right face read 24.1217 at F30, an error of −0.008 mm |
+| Trigger-based X zero on the 24.130 mm gauge block (2026-12-07) | right face read 24.1217 at F30, an error of −0.008 mm |
