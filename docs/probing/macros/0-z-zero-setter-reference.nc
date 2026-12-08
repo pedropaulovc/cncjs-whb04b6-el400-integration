@@ -21,7 +21,7 @@ G91 G38.2 Z-265 F800
 G0 Z2
 G38.2 Z-5 F30
 G90
-(Store G59.3 Z = setter height above work Z0, and G59.3 X = copy of G54 Z for the interlock)
-G10 L2 P9 X[#5223] Z[#5063 - #5223]
+(Store G59.3 Z = setter height above work Z0, G59.3 X = copy of G54 Z, G59.3 Y = 1 = reference stored)
+G10 L2 P9 X[#5223] Y1 Z[#5063 - #5223]
 G53 G0 Z-5
 $#
