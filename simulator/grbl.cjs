@@ -58,6 +58,7 @@ const OPERATIONS = {
 const BAD_NUMBER = 2;
 const NO_AXIS_WORDS = 26;
 const DIVIDE_BY_ZERO = 170;
+const INVALID_RESULT = 172;
 const UNKNOWN_OPERATOR = 173;
 const FLOW_SYNTAX = 176;
 // FluidNC Parameters.cpp numbered parameters: first of three (X, Y, Z) per coordinate system.
@@ -117,6 +118,11 @@ function describeInput(name, box) {
   if (!box) return 'OFF';
   if (name === 'PROBE') return format([box.min[0], box.max[0], box.min[1], box.max[1], box.max[2]]);
   return format([(box.min[0] + box.max[0]) / 2, (box.min[1] + box.max[1]) / 2, box.max[2], box.max[0] - box.min[0]]);
+}
+
+// A block's G and M codes, e.g. 'G38.2', from its parsed words.
+function gcodes(words) {
+  return words.filter(([letter]) => 'GM'.includes(letter)).map(([letter, value]) => letter + value);
 }
 
 // A deliberately limited GRBL 1.1 protocol simulator, not a machining verifier.
@@ -188,8 +194,9 @@ class GrblSimulator {
   // a line's ACK is held (a probe cycle, dwell or synchronization), like pressing
   // a real plunger. Then they answer with their report only: an extra `ok` or
   // `error` would be counted as the held line's by a sender such as CNCjs.
-  simulatorCommand(line, acknowledge) {
-    const reject = () => this.send(acknowledge ? 'error:3' : `[MSG:${line} rejected]`);
+  // `acknowledgment` is 'send' for a line that owns its ACK, 'none' otherwise.
+  simulatorCommand(line, acknowledgment) {
+    const reject = () => this.send(acknowledgment === 'send' ? 'error:3' : `[MSG:${line} rejected]`);
     const match = /^\$SIM\/(PROBE|TOOLSETTER)(?:=(.+))?$/.exec(line);
     if (!match) return reject();
     const [, name, value] = match;
@@ -199,7 +206,13 @@ class GrblSimulator {
       this.inputBoxes[name] = box;
     }
     this.send(`[SIM/${name}:${describeInput(name, this.inputBoxes[name])}]`);
-    if (acknowledge) this.send('ok');
+    if (acknowledgment === 'send') this.send('ok');
+  }
+
+  // The machine position the parser has planned up to: the end of the last
+  // queued or running move, as FluidNC's gc_state.position.
+  get plannedPosition() {
+    return this.queue.at(-1)?.target || this.motion?.target || this.position;
   }
 
   // FluidNC Parameters.cpp get_numbered_param, in the current units; undefined
@@ -218,23 +231,25 @@ class GrblSimulator {
     if (id === 5220) return this.wcs + 1;
     if (axis(5401) === 2) return this.toolLengthOffset / scale;
     if (axis(5401) >= 0) return 0;
-    if (axis(5420) >= 0) return (this.position[axis(5420)] - this.offset[axis(5420)]) / scale;
+    if (axis(5420) >= 0) return (this.plannedPosition[axis(5420)] - this.offset[axis(5420)]) / scale;
     return undefined;
   }
 
   // FluidNC read_number at text[at]: a literal, a #parameter (#5063, ##n, #[expr])
   // or a [bracket expression], optionally negated. -> { value, at } or { error }.
-  readValue(text, at) {
+  // `mode` 'check' parses the syntax only: parameters read as 0 and arithmetic
+  // errors yield 0, so the result depends on no machine state.
+  readValue(text, at, mode = 'evaluate') {
     const c = text[at];
     if (c === '#') {
-      const id = text[at + 1] === '#' || text[at + 1] === '[' ? this.readValue(text, at + 1) : this.readLiteral(text, at + 1);
+      const id = text[at + 1] === '#' || text[at + 1] === '[' ? this.readValue(text, at + 1, mode) : this.readLiteral(text, at + 1);
       if (id.error) return id;
-      const value = this.parameter(id.value);
+      const value = mode === 'check' ? 0 : this.parameter(id.value);
       return value === undefined ? { error: BAD_NUMBER } : { value, at: id.at };
     }
-    if (c === '[') return this.expression(text, at);
+    if (c === '[') return this.expression(text, at, mode);
     if ((c === '-' || c === '+') && (text[at + 1] === '#' || text[at + 1] === '[')) {
-      const operand = this.readValue(text, at + 1);
+      const operand = this.readValue(text, at + 1, mode);
       return operand.error || c === '+' ? operand : { value: -operand.value, at: operand.at };
     }
     return this.readLiteral(text, at);
@@ -247,17 +262,24 @@ class GrblSimulator {
   }
 
   // FluidNC Expression.cpp expression: `[` operand (operator operand)* `]`.
-  expression(text, at) {
+  // Division and MOD by zero are error:170; any other result that is not a
+  // finite number (overflow, a negative base to a fractional power) is
+  // error:172, so no NaN or Infinity reaches an offset, feed or condition.
+  expression(text, at, mode = 'evaluate') {
     const values = [];
     const operators = [];
     const apply = () => {
       const operator = operators.pop();
       const right = values.pop();
-      if (operator === '/' && right === 0) return DIVIDE_BY_ZERO;
-      values.push(OPERATIONS[operator](values.pop(), right));
+      const left = values.pop();
+      const result = OPERATIONS[operator](left, right);
+      const failed = (operator === '/' || operator === 'MOD') && right === 0 ? DIVIDE_BY_ZERO
+        : Number.isFinite(result) ? 0 : INVALID_RESULT;
+      values.push(failed ? 0 : result);
+      return mode === 'check' ? 0 : failed;
     };
     for (at++; ;) {
-      const operand = this.readValue(text, at);
+      const operand = this.readValue(text, at, mode);
       if (operand.error) return operand;
       values.push(operand.value);
       OPERATOR.lastIndex = operand.at;
@@ -275,12 +297,12 @@ class GrblSimulator {
   }
 
   // The block's words in order, values evaluated. -> [[letter, value], ...] or an error code.
-  words(source) {
+  words(source, mode = 'evaluate') {
     const words = [];
     for (let at = 0; at < source.length;) {
       const letter = source[at];
       if (letter < 'A' || letter > 'Z') return BAD_NUMBER;
-      const read = this.readValue(source, at + 1);
+      const read = this.readValue(source, at + 1, mode);
       if (read.error) return read.error;
       words.push([letter, read.value]);
       at = read.at;
@@ -288,39 +310,59 @@ class GrblSimulator {
     return words;
   }
 
+  // Whether a block is a G10 or a probe cycle, which run only once queued motion
+  // has completed. Parsed in 'check' mode: their # parameters and expressions
+  // are evaluated once, after that synchronization, against the final position.
+  synchronizes(source, kind) {
+    if (kind !== 'Run') return false;
+    const words = this.words(source, 'check');
+    if (!Array.isArray(words)) return false;
+    const codes = gcodes(words);
+    if (codes.includes('G10')) return true;
+    const mode = codes.find(c => MOTION_MODES.includes(c)) || this.mode;
+    return mode in PROBE_CYCLES && !codes.includes('G43.1') && words.some(([letter]) => 'XYZ'.includes(letter));
+  }
+
   get skipping() {
-    return this.flow.at(-1)?.skip === true;
+    const top = this.flow.at(-1);
+    return top !== undefined && top.branch !== 'active';
   }
 
   // FluidNC Flowcontrol.cpp: if/elseif/else/endif outside a file job. A block
   // inside a skipped one is skipped whole. Loops and subroutines are not modeled.
+  // Each open if is in one branch state: 'active' runs its lines, 'pending'
+  // skips them until a condition holds, 'done' skips the rest after a branch ran.
+  // A condition that is not evaluated is still checked for syntax.
   flowControl(line) {
     const match = /^O(\d+)(IF|ELSEIF|ELSE|ENDIF)(.*)$/.exec(line);
     if (!match) return FLOW_SYNTAX;
     const [, label, operation, rest] = match;
     const top = this.flow.at(-1);
-    const condition = () => {
+    const condition = mode => {
       if (rest[0] !== '[') return { error: FLOW_SYNTAX };
-      const result = this.expression(rest, 0);
+      const result = this.expression(rest, 0, mode);
       return result.error || result.at === rest.length ? result : { error: FLOW_SYNTAX };
     };
     if (operation === 'IF') {
-      if (this.skipping) { this.flow.push({ label, operation, skip: true, handled: true }); return 0; }
-      const result = condition();
+      const skipping = this.skipping;
+      const result = condition(skipping ? 'check' : 'evaluate');
       if (result.error) return result.error;
-      this.flow.push({ label, operation, skip: result.value === 0, handled: result.value !== 0 });
+      this.flow.push({ label, operation, branch: skipping ? 'done' : result.value !== 0 ? 'active' : 'pending' });
       return 0;
     }
     if (top?.label !== label || rest && operation !== 'ELSEIF') return FLOW_SYNTAX;
     if (operation === 'ENDIF') { this.flow.pop(); return 0; }
     if (top.operation === 'ELSE') return FLOW_SYNTAX;
-    top.operation = operation;
-    if (top.handled) { top.skip = true; return 0; }
-    if (operation === 'ELSE') { top.skip = false; top.handled = true; return 0; }
-    const result = condition();
+    if (operation === 'ELSE') {
+      top.operation = operation;
+      top.branch = top.branch === 'pending' ? 'active' : 'done';
+      return 0;
+    }
+    const pending = top.branch === 'pending';
+    const result = condition(pending ? 'evaluate' : 'check');
     if (result.error) return result.error;
-    top.skip = result.value === 0;
-    top.handled = result.value !== 0;
+    top.operation = operation;
+    top.branch = !pending ? 'done' : result.value !== 0 ? 'active' : 'pending';
     return 0;
   }
 
@@ -388,7 +430,7 @@ class GrblSimulator {
 
   command(raw) {
     const line = raw.replace(/\([^)]*\)/g, '').replace(/;.*$/, '').replace(/\s/g, '').toUpperCase();
-    if (line.startsWith('$SIM/')) return this.simulatorCommand(line, this.commandState === 'ready');
+    if (line.startsWith('$SIM/')) return this.simulatorCommand(line, this.commandState === 'ready' ? 'send' : 'none');
     if (this.commandState !== 'ready') { this.pendingCommands.push(raw); return; }
     const ok = () => this.send('ok');
     const error = code => this.send(`error:${code}`);
@@ -424,9 +466,10 @@ class GrblSimulator {
     if (this.skipping) return ok();
     if (this.queue.length >= 15) return this.defer(raw, 'planner-full');
     const source = kind === 'Jog' ? line.slice(3) : line;
+    if ((this.motion || this.queue.length) && this.synchronizes(source, kind)) return this.defer(raw, 'synchronizing');
     const words = this.words(source);
     if (!Array.isArray(words)) return error(words);
-    const codes = words.filter(([letter]) => 'GM'.includes(letter)).map(([letter, value]) => letter + value);
+    const codes = gcodes(words);
     if (codes.some(c => ![...MOTION_MODES, ...WORK_COORDINATE_SYSTEMS, 'G4', 'G10', 'G17', 'G20', 'G21', 'G40', 'G43.1', 'G49', 'G53', 'G90', 'G91', 'G94', 'M3', 'M4', 'M5', 'M7', 'M8', 'M9'].includes(c))) return error(20);
     if (words.some(([letter]) => !'GMXYZFSLPN'.includes(letter))) return error(20);
     if (kind === 'Jog' && codes.some(c => !['G20', 'G21', 'G90', 'G91', 'G53'].includes(c))) return error(20);
@@ -436,7 +479,7 @@ class GrblSimulator {
       if (codes.filter(c => group.includes(c)).length > 1) return error(21);
     }
     const values = Object.fromEntries(words);
-    const previous = this.queue.at(-1)?.target || this.motion?.target || this.position;
+    const previous = this.plannedPosition;
     if (codes.includes('G4')) {
       // Limited standalone dwell, including CNCjs's trailing G4P0.5 barrier.
       // GRBL mc_dwell synchronizes the planner and completes before its line ACK.
@@ -479,15 +522,12 @@ class GrblSimulator {
     const length = Math.hypot(...delta);
     const probe = kind === 'Run' && moves ? PROBE_CYCLES[mode] : undefined;
     if (probe && length === 0) return error(33);
+    // G10 and probe cycles reach here only with the planner empty (synchronizes()).
     if (codes.includes('G10')) {
       if (!axes.some(axis => values[axis] !== undefined)) return error(NO_AXIS_WORDS);
       if (values.L !== 2 && values.L !== 20) return error(20);
       if (values.P === undefined) return error(28);
       if (!Number.isInteger(values.P) || values.P < 0 || values.P > WORK_COORDINATE_SYSTEMS.length) return error(29);
-    }
-    // G10 writes offsets and a probe cycle starts only after queued motion completes.
-    if ((codes.includes('G10') || probe) && (this.motion || this.queue.length)) return this.defer(raw, 'synchronizing');
-    if (codes.includes('G10')) {
       // P0 is the active system. L2 stores the given machine coordinate; L20 makes
       // the current position the given work coordinate.
       const system = values.P === 0 ? wcs : values.P - 1;

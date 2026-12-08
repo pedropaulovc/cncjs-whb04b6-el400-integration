@@ -705,6 +705,72 @@ test('o-word if/elseif/else/endif runs one branch and still ACKs skipped lines',
   assert.equal(sim.position[0], 1);
 });
 
+test('MOD by zero and non-finite results fail before reaching offsets, TLO, spindle or flow', () => {
+  const { sim, command, lines } = machine();
+  for (const [text, code] of [['G10 L2 P1 X[5 MOD 0]', 170], ['G10 L2 P1 X[5 MOD [2 - 2]]', 170],
+    ['G43.1 Z[0 ** -1]', 172], ['M3 S[-1 ** 0.5]', 172], ['G10 L2 P1 Y[10 ** 200 * 10 ** 200]', 172],
+    ['o100 if [5 MOD 0]', 170], ['o100 if [[0 ** -1] GT 1]', 172]]) {
+    command(text);
+    assert.equal(lines.at(-1), `error:${code}`, text);
+  }
+  assert.deepEqual(sim.offsets[0], [0, 0, 0]);
+  assert.equal(sim.toolLengthOffset, 0);
+  assert.equal(sim.spindle, 0);
+  assert.deepEqual(sim.flow, []);
+  command('G10 L2 P1 X[7 MOD 4]');
+  assert.deepEqual(sim.offsets[0], [3, 0, 0]);
+});
+
+test('#5420-#5422 read the planned position, not the position mid-move', () => {
+  const { sim, command, lines } = machine();
+  command('G54 G0 X10');
+  command('G1 X[#5420 + 5] F600');
+  sim.tick(0.1);
+  assert.ok(sim.position[0] > 0 && sim.position[0] < 10, 'the rapid is still running');
+  command('G1 Y[#5420] F600');
+  sim.tick(10);
+  assert.deepEqual(sim.position, [15, 15, 0]);
+  assert.ok(!lines.some(line => line.startsWith('error:')));
+});
+
+test('a condition that is not evaluated is still checked for syntax', () => {
+  const { sim, command, lines } = machine();
+  command('o1 if [1]');
+  // The if branch ran, so these elseifs are not evaluated: an unknown parameter is fine.
+  for (const [text, reply] of [['o1 elseif', 'error:176'], ['o1 elseif garbage', 'error:176'], ['o1 elseif [1', 'error:173'],
+    ['o1 elseif [#9999]', 'ok'], ['G53 G0 X5', 'ok'], ['o1 else', 'ok'], ['G53 G0 X6', 'ok'], ['o1 endif', 'ok']]) {
+    command(text);
+    assert.equal(lines.at(-1), reply, text);
+  }
+  command('o2 if [0]');
+  // Inside a skipped branch, a nested if is checked but not evaluated.
+  for (const [text, reply] of [['o3 if', 'error:176'], ['o3 if [1 & 2]', 'error:173'], ['o3 if [1 / 0]', 'ok'],
+    ['o3 elseif x', 'error:176'], ['o3 endif', 'ok'], ['o2 elseif [1 EQ 1]', 'ok'], ['G53 G0 Y4', 'ok'], ['o2 endif', 'ok']]) {
+    command(text);
+    assert.equal(lines.at(-1), reply, text);
+  }
+  sim.tick(1);
+  assert.deepEqual(sim.position, [0, 4, 0], 'only the o2 elseif branch moved');
+  assert.deepEqual(sim.flow, []);
+});
+
+test('G10 evaluates its expressions once, after queued motion completes', () => {
+  const { sim, command, lines } = machine();
+  const parameter = sim.parameter.bind(sim);
+  let reads = 0;
+  sim.parameter = number => { reads++; return parameter(number); };
+  command('G0 X10');
+  command('G10 L2 P1 X[1 / [#5420 - 10]]');
+  command('G10 L2 P1 X[#5420 + 1]');
+  assert.equal(reads, 0, 'not read while the rapid runs');
+  assert.deepEqual(lines.slice(-1), ['ok']);
+  sim.tick(1);
+  // Both read #5420 = 10, once each; the first divides by zero after the sync.
+  assert.equal(reads, 2);
+  assert.deepEqual(lines.slice(-2), ['error:170', 'ok']);
+  assert.deepEqual(sim.offsets[0], [11, 0, 0]);
+});
+
 test('$SIM acts at once during a held ACK and answers without ok or error', () => {
   const { sim, command, lines } = machine();
   const acks = () => lines.filter(line => line === 'ok').length;
