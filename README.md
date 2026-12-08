@@ -92,12 +92,12 @@ npm start
    CNCjs job started during a round stops it. The widget takes a few seconds
    to start: it runs Python in the browser tab.
 
-   The probe widget brings gSender's Probe tool to CNCjs: touch plate zeroing
-   (Standard Block, AutoZero, Z Probe, 3D Probe and BitZero) and tool length
-   probing, sent as one CNCjs G-code command. With **Connection test** on, the
-   routine starts only after the widget sees a touch. Unlike gSender, a FluidNC
-   toolsetter input (`Pn:T`) counts as a touch, just like the probe input
-   (`Pn:P`). In simulation, give the probe something to touch first; see
+   The probe widget runs this machine's 3D probe and fixed toolsetter. Its
+   **Tool change** tab zeroes Z with the probe, stores a setter reference, and
+   measures each new tool against it, including at an `M6` pause. Its **Zero**
+   tab finds X and Y with the 3D probe from a corner or an edge. With
+   **Connection test** on, a Zero routine starts only after the widget sees a
+   touch. In simulation, give the probe something to touch first; see
    [Simulated probing](#simulated-probing).
 
    On the physical machine, daily zeroing and tool changes with the 3D probe and
