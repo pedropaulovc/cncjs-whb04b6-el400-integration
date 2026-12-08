@@ -8,7 +8,7 @@
 
   <!-- Panel 1 -->
   <g>
-    <text x="10" y="20" font-weight="bold" font-size="14">1. Macro 0: Z zero + setter reference</text>
+    <text x="10" y="20" font-weight="bold" font-size="14">1. Z zero + setter reference</text>
     <text x="10" y="42" fill="#333">a) slow touch on the stock → G54 Z = trigger</text>
     <text x="10" y="58" fill="#333">b) slow touch on the setter →</text>
     <text x="24" y="74" fill="#333">R = setter trigger − G54 Z (stored in G59.3 Z)</text>
@@ -37,7 +37,7 @@
 
   <!-- Panel 2 -->
   <g transform="translate(400,0)">
-    <text x="10" y="20" font-weight="bold" font-size="14">2. Macro 5: measure a new, longer tool</text>
+    <text x="10" y="20" font-weight="bold" font-size="14">2. Measure tool: a new, longer tool</text>
     <text x="10" y="42" fill="#333">tool sticks out Δ further → touches Δ higher</text>
     <text x="10" y="58" fill="#333">new G54 Z = setter trigger − R</text>
     <text x="10" y="74" fill="#333">→ Z0 moves Δ and stays on the stock top</text>
