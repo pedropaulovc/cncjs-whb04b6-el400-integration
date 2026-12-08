@@ -159,8 +159,10 @@ mock binding, so no virtual COM driver, `socat`, or administrator access is need
 
 The simulator supports XYZ linear moves, standalone `G4 Pseconds` dwells, timed jogging, status queries, hold/resume,
 jog cancel, reset, feed/rapid/spindle overrides, spindle and coolant state, homing to zero, G20/G21, G90/G91,
-G54–G59 work offsets through `G10 L20 P0`–`P6`, `G43.1`/`G49` tool length offsets, `G53` machine moves and
-`G38.2`–`G38.5` probing. It does not model cutting, acceleration, limits, arcs,
+G54–G59.3 work offsets through `G10 L2` and `G10 L20` with `P0`–`P9`, `G43.1`/`G49` tool length offsets, `G53`
+machine moves and `G38.2`–`G38.5` probing. Like FluidNC 4.1.1, it reads `#` parameters and evaluates `[ ]`
+expressions in word values, and runs `o`-word `if`/`elseif`/`else`/`endif` blocks; see
+[Simulated probing](#simulated-probing). It does not model cutting, acceleration, limits, arcs,
 or firmware configuration writes. Unsupported G-code returns an
 error. Positions reset on reconnection or restart. Use it to check the controls
 and readout, not to validate a machining program.
@@ -185,9 +187,36 @@ contact, `G38.2`/`G38.4` raise `ALARM:5` (Probe Fail Contact) and `G38.3`/`G38.5
 reply `[PRB:...:0]`. Starting any probe cycle already in the stopping state
 raises `ALARM:4` (Probe Fail Initial). Unlock alarms with `$X`.
 
-For example, with the tool at machine Z 0, a 15 mm puck on a workpiece whose top
-is at machine Z −25 is `$SIM/probe=-200,200,-200,200,-10`. A Z Probe zeroing with
-**Puck thickness** 15 then leaves work Z0 on the workpiece top.
+A `$SIM/` line sent while a probe cycle or dwell holds its `ok`, such as one
+typed into the CNCjs console during a tap gate, acts at once, like pressing a
+real plunger. It then replies with its `[SIM/...]` line only, with no `ok` or
+`error`, so CNCjs does not count it as the held line's reply.
+
+The probe widget's blocks rely on FluidNC 4.1.1 features, which the simulator
+answers the same way:
+
+- `#5061`–`#5063` read the last probe trigger and `#5221`–`#5383` the G54–G59.3
+  offsets, in machine coordinates and the current units. Reading an unknown
+  parameter such as `#1` is `error:2`.
+- A word value can be a `[ ]` expression with `+ - * / ** MOD`, the comparisons
+  `EQ NE GT GE LT LE`, `AND OR XOR` and nested brackets, as in
+  `G10 L2 P1 X[#5061 + 1.4515]`.
+- `G10 L2 Pn` stores machine coordinates in a work offset, `P1`–`P9` being
+  G54–G59.3. `$#` lists G54 to G59.3, then G28, G30, G92, `[TLO:x,y,z]` and
+  `[PRB:x,y,z:n]`.
+- `o100 if [...]` … `o100 elseif [...]` … `o100 else` … `o100 endif` runs one
+  branch; skipped lines still reply `ok`. Loops and subroutines are not modeled.
+- `$/probe` lists the machine's FluidNC probe settings.
+
+For example, to zero X with the probe widget's **Zero** tab from the bottom
+left (**BL**) corner of a stock block whose X min edge is at machine X 20, enter
+`$SIM/probe=20,60,-50,50,-30` and put the tool at machine X 0, Y 0, Z −35. The
+routine's slow touch triggers at X 20 and sets G54 X to 20 + 1.4515, the default
+tip radius. For the **Tool change** tab's **Setter press test**, enter
+`$SIM/toolsetter=x,y,ztop` while Z creeps up, with the current machine X and Y
+and any `ztop` above the tool: the creep stops on the toolsetter and the widget
+shows **Setter: passed**. Move the toolsetter back to its place, for example
+`$SIM/toolsetter=-50,0,-70`, before the next setter search.
 
 ## Pendant controls
 

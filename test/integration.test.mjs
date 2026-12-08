@@ -875,30 +875,49 @@ test('real CNCjs loads a conversational program from its sandboxed widget', { ti
   await withRealWidgets(t, 'conversational');
 });
 
-test('real CNCjs probes Z with the probe widget and counts the toolsetter as a touch', { timeout: 120000 }, async t => {
+test('real CNCjs probe widget zeroes X, runs the setter-reference tool change and shows the toolsetter touch', { timeout: 180000 }, async t => {
   await withRealWidgets(t, 'probe');
 });
 
+// cncjs-probe 0.2.0 against the simulator: its blocks use FluidNC's latched
+// trigger (#5061-5063), [ ] expressions, G10 L2 into G54 and G59.3 and an
+// o-word interlock, which the simulator evaluates as FluidNC 4.1.1 does.
 async function exerciseProbe({ page, socket, token, browserErrors, state }) {
-  // The puck rests on a workpiece whose top is machine Z -25, so the probe
-  // touches the top of the puck at -25 + 15 = -10, and gSender's routine
-  // writes G54 Z so that the workpiece top becomes work Z0.
-  const workpieceTop = -25;
-  const puckThickness = 15;
+  // Machine coordinates. The stock is a $SIM/probe box: its X min edge is the
+  // one Zero X from the bottom left finds, its top the one Z zero finds.
+  const stock = { xMin: 20, xMax: 60, yMin: -50, yMax: 50, top: -30 };
+  const stockBox = `$SIM/probe=${stock.xMin},${stock.xMax},${stock.yMin},${stock.yMax},${stock.top}`;
+  const tipRadius = 2.903 / 2;
+  // The setter sits off the stock; the simulator's Z travel ($132) is 100.
+  const setter = { x: -50, y: 0, top: -70 };
+  const swapZ = -40;
   const simulator = async (command, reply) => {
     const answered = event(socket, 'serialport:read', line => line.startsWith(reply));
     socket.emit('command', 'SIMULATOR', 'gcode', command);
     await answered;
   };
+  // Through CNCjs's raw write, not its feeder: the simulator applies a $SIM
+  // line at once while a block's probe or dwell holds its ACK, like a press.
+  const press = command => socket.emit('write', 'SIMULATOR', `${command}\n`);
   const position = frame => ['x', 'y', 'z'].map(axis => Number(state().status[frame][axis]));
-  const idleAtZ = async z => {
-    await expect.poll(() => position('mpos')[2]).toBe(z);
-    await expect.poll(() => state().status.activeState).toBe('Idle');
+  const workOffset = () => position('mpos').map((n, i) => n - position('wpos')[i]);
+  const idleAt = async target => {
+    await poll(() => position('mpos'), { timeout: 60000 }).toEqual(target);
+    await poll(() => state().status.activeState, { timeout: 60000 }).toBe('Idle');
   };
-  await simulator(`$SIM/probe=-200,200,-200,200,${workpieceTop + puckThickness}`, '[SIM/PROBE:');
+  const move = async (gcode, target) => {
+    socket.emit('command', 'SIMULATOR', 'gcode', gcode);
+    await idleAt(target);
+  };
+  // Z creeping up from `from`: a tap gate (G91 G38.2 Z+) has started.
+  const creeping = from => event(socket, 'controller:state', (_, s) => s.status?.activeState === 'Run'
+    && Number(s.status.mpos.z) > from + 0.005 && Number(s.status.mpos.z) < from + 1, 30000);
+  await simulator(stockBox, '[SIM/PROBE:');
   await simulator('$SIM/toolsetter=off', '[SIM/TOOLSETTER:OFF');
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G21 G53 G0 Z0');
-  await idleAtZ(0);
+  await move('G21 G53 G0 Z0', [position('mpos')[0], position('mpos')[1], 0]);
+  // Beside the stock's X min edge, below its top
+  await move('G53 G0 X0 Y0', [0, 0, 0]);
+  await move('G53 G0 Z-35', [0, 0, -35]);
 
   await page.evaluate(({ token }) => {
     window.addEventListener('message', (e) => {
@@ -908,62 +927,118 @@ async function exerciseProbe({ page, socket, token, browserErrors, state }) {
     const frame = document.createElement('iframe');
     frame.name = 'probe';
     frame.sandbox = 'allow-forms allow-modals allow-popups allow-same-origin allow-scripts';
-    frame.style.cssText = 'display:block;width:340px;height:1200px;border:0';
+    frame.style.cssText = 'display:block;width:340px;height:1600px;border:0';
     frame.src = `/probe/?token=${encodeURIComponent(token)}`;
     document.body.append(frame);
   }, { token });
   const widget = page.frameLocator('iframe[name="probe"]');
   const touch = widget.getByTestId('touch-status');
-  const start = widget.getByRole('button', { name: 'Start probe', exact: true });
+  const button = name => widget.getByRole('button', { name, exact: true });
 
-  await widget.getByLabel('Touch plate').selectOption({ label: 'Z Probe' });
-  await widget.getByRole('button', { name: 'Z', exact: true }).click();
-  await expect(widget.getByRole('button', { name: 'Z', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await widget.getByText('Settings', { exact: true }).click();
-  await widget.getByLabel('Puck thickness').fill(String(puckThickness));
+  // (a) Zero X from the bottom left corner.
+  await button('Zero').click({ timeout: 15000 });
+  await button('X').click();
+  await button('BL').click();
+  await expect(button('X')).toHaveAttribute('aria-pressed', 'true');
+  await expect(button('BL')).toHaveAttribute('aria-pressed', 'true');
   await expect(widget.getByLabel('Connection test')).toBeChecked();
-  await widget.getByRole('button', { name: 'Probe', exact: true }).click({ timeout: 15000 });
+  await button('Probe').click({ timeout: 15000 });
+  const run = widget.getByRole('dialog', { name: 'Probe - X Touch' });
+  const start = run.getByRole('button', { name: 'Start probe', exact: true });
   await expect(start).toBeDisabled();
-
-  // The connection test: touch the puck (Pn:P), then lift off before starting.
-  socket.emit('command', 'SIMULATOR', 'gcode', `G53 G0 Z${workpieceTop + puckThickness - 1}`);
-  await expect(touch).toHaveAttribute('data-touch', 'probe', { timeout: 10000 });
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G53 G0 Z0');
-  await idleAtZ(0);
+  // The connection test: touch the stock (Pn:P), then back off before starting.
+  await move(`G53 G0 X${stock.xMin + 5}`, [stock.xMin + 5, 0, -35]);
+  await expect(touch).toHaveAttribute('data-touch', 'probe');
+  await move('G53 G0 X0', [0, 0, -35]);
   await expect(touch).toHaveAttribute('data-touch', 'none');
   await expect(start).toBeEnabled();
   const prbLine = event(socket, 'serialport:read', line => /^\[PRB:.*:1\]$/.test(line), 60000);
   await start.click();
   const [prb] = await prbLine;
-  assert.equal(Number(prb.slice(1, -1).split(':')[1].split(',')[2]), workpieceTop + puckThickness);
-  // G10 L20 P0 Z[thickness] at the puck top: G54 Z = contact Z - thickness.
-  await expect.poll(() => position('mpos')[2] - position('wpos')[2], { timeout: 60000 })
-    .toBeCloseTo(workpieceTop, 3);
-  await expect.poll(() => state().status.activeState, { timeout: 60000 }).toBe('Idle');
+  const triggerX = Number(prb.slice(1, -1).split(':')[1].split(',')[0]);
+  assert.equal(triggerX, stock.xMin);
+  // The slow touch triggers at the edge again; the routine backs off 2 mm.
+  await idleAt([stock.xMin - 2, 0, -35]);
+  // G10 L2 P1 X[#5061 + 1.4515]: G54 X = latched trigger + tip radius.
+  expect(workOffset()[0]).toBeCloseTo(triggerX + tipRadius, 2);
   assert.equal(state().parserstate.modal.wcs, 'G54');
 
-  // A FluidNC toolsetter reports Pn:T; with the connection test on it must
-  // count as a touch. A reloaded widget starts without a latched touch.
-  await simulator('$SIM/probe=off', '[SIM/PROBE:OFF');
-  const [x, y] = position('mpos');
-  await simulator(`$SIM/toolsetter=${x},${y},-40`, '[SIM/TOOLSETTER:');
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G53 G0 Z0');
-  await idleAtZ(0);
-  const frame = page.frame({ name: 'probe' });
-  await frame.goto(frame.url(), { waitUntil: 'load' });
-  await widget.getByLabel('Touch plate').selectOption({ label: 'Z Probe' });
-  await widget.getByRole('button', { name: 'Probe', exact: true }).click({ timeout: 15000 });
-  await expect(start).toBeDisabled();
-  await expect(touch).toHaveAttribute('data-touch', 'none');
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G53 G0 Z-41');
-  await expect.poll(() => state().status.pinState).toBe('T');
+  // (b) Tool change. The widget reads $# by itself: no reference stored yet.
+  await button('Tool change').click();
+  const reference = widget.locator('#tc-reference');
+  await expect(widget.locator('#tc-state')).toHaveText('Missing', { timeout: 15000 });
+  await expect(widget.locator('#tc-g54z')).toHaveText(workOffset()[2].toFixed(3));
+  await widget.getByText('Settings', { exact: true }).click();
+  for (const [label, value] of [['Setter X', setter.x], ['Setter Y', setter.y], ['Swap Z', swapZ], ['Setter search', 50]]) {
+    await widget.getByLabel(new RegExp(`^${label} \\(`)).fill(String(value));
+  }
+  await expect(widget.locator('#tc-note')).toHaveText('');
+  const setterCheck = widget.locator('#tc-setter-check');
+  await expect(setterCheck).toHaveText('Setter: not verified');
+  await expect(button('Measure tool')).toBeDisabled();
+
+  // Setter press test: Z goes to machine -12 and creeps up; the plunger is
+  // pressed into the creeping tool.
+  const pressCreep = creeping(-12);
+  await button('Setter press test').click();
+  const [, pressState] = await pressCreep;
+  const [px, py, pz] = ['x', 'y', 'z'].map(axis => Number(pressState.status.mpos[axis]));
+  press(`$SIM/toolsetter=${px},${py},${pz + 1}`);
+  await expect(setterCheck).toHaveText('Setter: passed', { timeout: 15000 });
+  await expect(widget.locator('#message')).toHaveText('Setter press test passed: the toolsetter stopped Z.');
+  // (c) FluidNC's toolsetter input, Pn:T, is the toolsetter touch.
+  await poll(() => state().status.pinState).toBe('T');
   await expect(touch).toHaveAttribute('data-touch', 'toolsetter');
-  await expect(start).toBeEnabled();
-  // Tool length mode has its own Cancel (#tl-cancel); close the run panel's.
-  await widget.getByRole('dialog', { name: 'Probe' }).getByRole('button', { name: 'Cancel', exact: true }).click();
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G53 G0 Z0');
-  await idleAtZ(0);
+  await poll(() => state().status.activeState).toBe('Idle');
+  await simulator(`$SIM/toolsetter=${setter.x},${setter.y},${setter.top}`, '[SIM/TOOLSETTER:');
+  await expect(touch).toHaveAttribute('data-touch', 'none');
+
+  // Z zero + setter reference, 5 mm over the stock: tap the stylus during the
+  // tap gate, release it during the G4 P2 that follows, then the block probes
+  // the stock and the setter.
+  await move('G53 G0 Z-5', [px, py, -5]);
+  await move(`G53 G0 X${stock.xMin + 20} Y0`, [stock.xMin + 20, 0, -5]);
+  await move(`G53 G0 Z${stock.top + 5}`, [stock.xMin + 20, 0, stock.top + 5]);
+  const tapCreep = creeping(stock.top + 5);
+  const dwell = event(socket, 'serialport:write', line => line.trim() === 'G4 P2', 30000);
+  await widget.getByRole('button', { name: 'Z zero + setter reference (3D probe only)', exact: true }).click();
+  const [, tapState] = await tapCreep;
+  const [tx, ty, tz] = ['x', 'y', 'z'].map(axis => Number(tapState.status.mpos[axis]));
+  press(`$SIM/probe=${tx - 1},${tx + 1},${ty - 1},${ty + 1},${tz + 1}`);
+  await expect(widget.locator('#tc-prompt-text')).toHaveText('Tap seen: probing the stock, then the setter.');
+  await dwell;
+  press(stockBox);
+  await expect(widget.locator('#message')).toHaveText('Work Z0 and setter reference stored.', { timeout: 60000 });
+  await expect(reference).toHaveAttribute('data-state', 'ok');
+  await expect(widget.locator('#tc-state')).toHaveText('OK');
+  // G54 Z = the stock top's trigger; R = setter trigger - G54 Z.
+  await expect(widget.locator('#tc-g54z')).toHaveText(stock.top.toFixed(3));
+  await expect(widget.locator('#tc-r')).toHaveText((setter.top - stock.top).toFixed(3));
+  expect(workOffset()[2]).toBeCloseTo(stock.top, 3);
+
+  // Measure tool: a tool 3 mm longer triggers the setter 3 mm higher, so G54 Z
+  // rises by 3 mm.
+  const longer = 3;
+  await simulator(`$SIM/toolsetter=${setter.x},${setter.y},${setter.top + longer}`, '[SIM/TOOLSETTER:');
+  await button('Measure tool').click();
+  await expect(widget.locator('#message')).toHaveText('Tool measured: work Z0 moved with the tool length.', { timeout: 60000 });
+  await expect(widget.locator('#tc-state')).toHaveText('OK');
+  await expect(widget.locator('#tc-g54z')).toHaveText((stock.top + longer).toFixed(3));
+  await expect(widget.locator('#tc-r')).toHaveText((setter.top - stock.top).toFixed(3));
+  await expect(widget.locator('#tc-before')).toHaveText(stock.top.toFixed(3));
+  await expect(widget.locator('#tc-after')).toHaveText((stock.top + longer).toFixed(3));
+  await expect(widget.locator('#tc-diff')).toHaveText(`The new tool is ${longer.toFixed(3)} mm longer than the previous one.`);
+  await idleAt([setter.x, setter.y, -5]);
+  expect(workOffset()[2]).toBeCloseTo(stock.top + longer, 3);
+
+  // (c) again at rest: the tool down on the setter reads Pn:T.
+  await move(`G53 G0 Z${setter.top + longer - 1}`, [setter.x, setter.y, setter.top + longer - 1]);
+  await poll(() => state().status.pinState).toBe('T');
+  await expect(touch).toHaveAttribute('data-touch', 'toolsetter');
+  await move('G53 G0 Z-5', [setter.x, setter.y, -5]);
+  await expect(touch).toHaveAttribute('data-touch', 'none');
   await simulator('$SIM/toolsetter=off', '[SIM/TOOLSETTER:OFF');
+  await simulator('$SIM/probe=off', '[SIM/PROBE:OFF');
   assert.deepEqual(browserErrors, [], 'The probe widget must run without browser exceptions');
 }
 

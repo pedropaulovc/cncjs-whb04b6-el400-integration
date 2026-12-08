@@ -542,7 +542,7 @@ test('G10 L20 P0-P6, G54-G59 selection, G43.1 and G49 shape the work frame', () 
   assert.deepEqual(sim.offset, [10, 18, -5]);
   command('$#');
   assert.ok(lines.includes('[G55:10.000,18.000,-7.500]'));
-  assert.ok(lines.includes('[TLO:2.500]'));
+  assert.ok(lines.includes('[TLO:0.000,0.000,2.500]'));
   command('$G');
   assert.match(lines.at(-2), /^\[GC:G0 G55 /);
   sim.input('?');
@@ -553,7 +553,7 @@ test('G10 L20 P0-P6, G54-G59 selection, G43.1 and G49 shape the work frame', () 
   assert.deepEqual(sim.offset, [10, 18, -7.5]);
   command('G53 G0 Z0'); sim.tick(1);
   assert.equal(sim.position[2], 0);
-  for (const [text, code] of [['G10 L20 P7 X0', 29], ['G10 L20 X0', 28], ['G10 L2 P1 X0', 20], ['G43.1 X1', 37], ['G43.1', 37], ['G53 G38.2 Z-1 F100', 30], ['G54 G55', 21], ['G91 G38.2 Z0 F100', 33]]) {
+  for (const [text, code] of [['G10 L20 P10 X0', 29], ['G10 L20 X0', 28], ['G10 L3 P1 X0', 20], ['G10 L2 P1', 26], ['G43.1 X1', 37], ['G43.1', 37], ['G53 G38.2 Z-1 F100', 30], ['G54 G55', 21], ['G91 G38.2 Z0 F100', 33]]) {
     command(text);
     assert.equal(lines.at(-1), `error:${code}`, text);
   }
@@ -618,6 +618,120 @@ test('two axis-word commands in one block raise error:24 without side effects', 
   assert.deepEqual(sim.offsets[0], [0, 0, 0]);
   assert.equal(sim.toolLengthOffset, 0);
   assert.equal(sim.mode, 'G0');
+});
+
+test('G10 L2 stores machine coordinates in G54-G59.3 and $# lists all nine', () => {
+  const { sim, command, lines } = machine();
+  command('G0 X10 Z-3'); sim.tick(1);
+  command('G10 L2 P9 X-30 Y1 Z-40');
+  command('G10 L2 P1 Z-25.5');
+  command('G20 G10 L2 P2 X1');
+  command('G21 G55 G10 L2 P0 Y2');
+  assert.deepEqual(sim.offsets[8], [-30, 1, -40]);
+  assert.deepEqual(sim.offsets[0], [0, 0, -25.5], 'L2 ignores the current position');
+  assert.deepEqual(sim.offsets[1], [25.4, 2, 0], 'L2 values are in the block units; P0 is the active system');
+  command('G59.3');
+  assert.deepEqual(sim.offset, [-30, 1, -40]);
+  command('$G');
+  assert.match(lines.at(-2), /^\[GC:G0 G59\.3 /);
+  command('G54');
+  const start = lines.length;
+  command('$#');
+  assert.deepEqual(lines.slice(start), [
+    '[G54:0.000,0.000,-25.500]', '[G55:25.400,2.000,0.000]', '[G56:0.000,0.000,0.000]',
+    '[G57:0.000,0.000,0.000]', '[G58:0.000,0.000,0.000]', '[G59:0.000,0.000,0.000]',
+    '[G59.1:0.000,0.000,0.000]', '[G59.2:0.000,0.000,0.000]', '[G59.3:-30.000,1.000,-40.000]',
+    '[G28:0.000,0.000,0.000]', '[G30:0.000,0.000,0.000]', '[G92:0.000,0.000,0.000]',
+    '[TLO:0.000,0.000,0.000]', '[PRB:0.000,0.000,0.000:0]', 'ok',
+  ]);
+});
+
+test('# parameters and [ ] expressions evaluate in word values as on FluidNC', () => {
+  const { sim, command, lines } = machine();
+  const round = values => values.map(n => +n.toFixed(6));
+  command('$SIM/probe=20,60,-50,50,-30');
+  command('G53 G0 Z-35');
+  // cncjs-probe 0.2.0 Zero X from the bottom left corner
+  for (const text of ['G21 G94 G54', 'G91 G38.2 X30 F600', 'G91 G0 X-2', 'G91 G38.2 X3 F30', 'G90', 'G10 L2 P1 X[#5061 + 1.4515]', 'G91 G0 X-2', 'G90 G0']) command(text);
+  sim.tick(20);
+  assert.ok(lines.includes('[PRB:20.000,0.000,-35.000:1]'));
+  assert.deepEqual(round(sim.offsets[0]), [21.4515, 0, 0], 'G54 X = latched trigger X + tip radius');
+  assert.deepEqual(round(sim.position), [18, 0, -35]);
+  command('G10 L2 P2 X[10 - 4 - 3] Y[[1 + 2] * 3 - 4 / 2] Z[2 ** 3 MOD 5]');
+  assert.deepEqual(sim.offsets[1], [3, 7, 3], 'left-associative, * / MOD above + -, ** above both');
+  command('G10 L2 P3 X-#5221 Y#[5000 + 63] Z[#5063 - #5222]');
+  assert.deepEqual(round(sim.offsets[2]), [-21.4515, -35, -35]);
+  // Read during the parse, so in the units before the block: inches after G20.
+  command('G20');
+  command('G10 L2 P4 X[#5061] Y#5420 Z[#5220 + 0.5]');
+  assert.deepEqual(round(sim.offsets[3]), [20, -3.4515, 38.1]);
+  command('G21');
+  for (const [text, code] of [['G0 X#1', 2], ['G0 X#9999', 2], ['G10 L2 P1 Z[#5223 + #31]', 2], ['G0 X[1 / 0]', 170], ['G0 X[1 & 2]', 173], ['G0 X[#5061 + 1', 173], ['G0 X[]', 2]]) {
+    command(text);
+    assert.equal(lines.at(-1), `error:${code}`, text);
+  }
+  sim.tick(5);
+  assert.deepEqual(round(sim.position), [18, 0, -35]);
+  assert.deepEqual(round(sim.offsets[0]), [21.4515, 0, 0]);
+});
+
+test('o-word if/elseif/else/endif runs one branch and still ACKs skipped lines', () => {
+  const { sim, command, lines } = machine();
+  const acks = () => lines.filter(line => line === 'ok').length;
+  command('G10 L2 P1 Z-30');
+  command('G10 L2 P9 X[#5223] Y1 Z-40');
+  const before = acks();
+  // cncjs-probe 0.2.0 Measure's interlock, with the reference current
+  for (const text of ['o100 if [[#5381 NE #5223] OR [#5382 NE 1]]', 'G53 G0 X5', 'o100 else', 'G53 G0 Y5', 'o100 endif']) command(text);
+  assert.equal(acks() - before, 5);
+  sim.tick(1);
+  assert.deepEqual(sim.position, [0, 5, 0]);
+  for (const text of ['o1 if [1 EQ 2]', 'o2 if [1]', 'G53 G0 X9', 'o2 else', 'G53 G0 X8', 'o2 endif', 'o1 elseif [2 GT 1]', 'G53 G0 Z-1', 'o1 else', 'G53 G0 Z-2', 'o1 endif']) command(text);
+  sim.tick(1);
+  assert.deepEqual(sim.position, [0, 5, -1], 'a block nested in a skipped one is skipped whole');
+  for (const [text, code] of [['o100 endif', 176], ['o100 if 1', 176], ['o100 while [1]', 176], ['o100 if [1] X', 176], ['o100 if [#1]', 2]]) {
+    command(text);
+    assert.equal(lines.at(-1), `error:${code}`, text);
+  }
+  // A stale reference: the interlock's creep runs and, touching nothing, alarms.
+  command('G10 L2 P1 Z-29');
+  for (const text of ['o100 if [[#5381 NE #5223] OR [#5382 NE 1]]', 'G91 G38.2 Z0.1 F10', 'o100 endif']) command(text);
+  sim.tick(5);
+  assert.ok(lines.includes('ALARM:5'));
+  assert.equal(sim.flow.length, 1, 'the endif after the alarm is refused');
+  sim.input(Buffer.from([0x18]));
+  assert.deepEqual(sim.flow, [], 'soft reset closes open blocks');
+  command('G90 G0 X1'); sim.tick(1);
+  assert.equal(sim.position[0], 1);
+});
+
+test('$SIM acts at once during a held ACK and answers without ok or error', () => {
+  const { sim, command, lines } = machine();
+  const acks = () => lines.filter(line => line === 'ok').length;
+  command('G21 G91 G38.2 Z5 F10'); sim.tick(1);
+  const before = acks();
+  // a toolsetter plunger pressed into the creeping tip
+  command('$SIM/toolsetter=0,0,10');
+  assert.equal(lines.at(-1), '[SIM/TOOLSETTER:0.000,0.000,10.000,10.000]');
+  assert.equal(acks(), before);
+  sim.tick(0.1);
+  assert.deepEqual(lines.slice(-2), ['[PRB:0.000,0.000,0.167:1]', 'ok']);
+  command('G4 P1');
+  command('$SIM/probe=1');
+  assert.equal(lines.at(-1), '[MSG:$SIM/PROBE=1 rejected]');
+  command('$SIM/toolsetter=off');
+  assert.equal(lines.at(-1), '[SIM/TOOLSETTER:OFF]');
+  assert.equal(acks(), before + 1);
+  sim.tick(2);
+  assert.equal(lines.at(-1), 'ok');
+  assert.ok(!lines.some(line => line.startsWith('error:')));
+});
+
+test('$/probe answers with the FluidNC probe section', () => {
+  const { command, lines } = machine();
+  command('$/probe');
+  assert.deepEqual(lines.slice(-7), ['/probe:', "  pin: 'gpio.5:low:pu'", "  toolsetter_pin: 'gpio.21:pu'",
+    '  check_mode_start: true', '  hard_stop: false', '  probe_hard_limit: false', 'ok']);
 });
 
 test('CNCjs serial binding enumerates only simulator and rejects physical ports', async () => {
