@@ -100,6 +100,12 @@ npm start
    (`Pn:P`). In simulation, give the probe something to touch first; see
    [Simulated probing](#simulated-probing).
 
+   On the physical machine, daily zeroing and tool changes with the 3D probe and
+   the fixed toolsetter follow the
+   [probing and tool change manual](docs/probing/README.md). It covers the CNCjs macros,
+   the prechecks, and the interlock that blocks a tool change after an
+   unreferenced Z zero.
+
    EL400's **Enter fullscreen** control below the readout requests browser
    fullscreen on a click; **Exit fullscreen** or Esc leaves it. This differs
    from the CNCjs widget menu, which expands only within the workspace.
