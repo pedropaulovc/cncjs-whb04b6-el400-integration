@@ -3,8 +3,6 @@
 For Pedro's router: FluidNC 4.1.1 and CNCjs 1.11.5, with a XUNKUANER WP-500 3D probe and a Bobbercycle toolsetter.
 Version 2026-12-07. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07.
 
-Print [probing-manual.pdf](probing-manual.pdf), or read it here.
-
 | Item | Value |
 | --- | --- |
 | 3D probe | `Pn:P`, normally open, jack P5, `probe/pin: gpio.5:low:pu` |

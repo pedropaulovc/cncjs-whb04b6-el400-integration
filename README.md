@@ -102,8 +102,7 @@ npm start
 
    On the physical machine, daily zeroing and tool changes with the 3D probe and
    the fixed toolsetter follow the
-   [probing and tool change manual](docs/probing/README.md)
-   ([printable PDF](docs/probing/probing-manual.pdf)). It covers the CNCjs macros,
+   [probing and tool change manual](docs/probing/README.md). It covers the CNCjs macros,
    the prechecks, and the interlock that blocks a tool change after an
    unreferenced Z zero.
 
