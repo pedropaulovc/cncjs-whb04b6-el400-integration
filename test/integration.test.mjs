@@ -909,9 +909,10 @@ async function exerciseProbe({ page, socket, token, browserErrors, state }) {
     socket.emit('command', 'SIMULATOR', 'gcode', gcode);
     await idleAt(target);
   };
-  // Z creeping up from `from`: a tap gate (G91 G38.2 Z+) has started.
+  // Z creeping up from `from`: a tap gate (G91 G38.2 Z5) has started. The bound
+  // spans 4.5 of its 5 mm, so a stalled runner still sees most of the creep.
   const creeping = from => event(socket, 'controller:state', (_, s) => s.status?.activeState === 'Run'
-    && Number(s.status.mpos.z) > from + 0.005 && Number(s.status.mpos.z) < from + 1, 30000);
+    && Number(s.status.mpos.z) > from + 0.005 && Number(s.status.mpos.z) < from + 4.5, 30000);
   await simulator(stockBox, '[SIM/PROBE:');
   await simulator('$SIM/toolsetter=off', '[SIM/TOOLSETTER:OFF');
   await move('G21 G53 G0 Z0', [position('mpos')[0], position('mpos')[1], 0]);
@@ -954,13 +955,14 @@ async function exerciseProbe({ page, socket, token, browserErrors, state }) {
   await expect(start).toBeEnabled();
   const prbLine = event(socket, 'serialport:read', line => /^\[PRB:.*:1\]$/.test(line), 60000);
   await start.click();
+  // The fast touch's PRB; its 2 mm backoff stops where the final one does.
   const [prb] = await prbLine;
   const triggerX = Number(prb.slice(1, -1).split(':')[1].split(',')[0]);
   assert.equal(triggerX, stock.xMin);
-  // The slow touch triggers at the edge again; the routine backs off 2 mm.
+  // The slow touch triggers at the edge again, then G10 L2 P1 X[#5061 + 1.4515]
+  // sets G54 X = latched trigger + tip radius, and the routine backs off 2 mm.
+  await poll(() => workOffset()[0], { timeout: 60000 }).toBeCloseTo(triggerX + tipRadius, 2);
   await idleAt([stock.xMin - 2, 0, -35]);
-  // G10 L2 P1 X[#5061 + 1.4515]: G54 X = latched trigger + tip radius.
-  expect(workOffset()[0]).toBeCloseTo(triggerX + tipRadius, 2);
   assert.equal(state().parserstate.modal.wcs, 'G54');
 
   // (b) Tool change. The widget reads $# by itself: no reference stored yet.
@@ -983,7 +985,7 @@ async function exerciseProbe({ page, socket, token, browserErrors, state }) {
   await button('Setter press test').click();
   const [, pressState] = await pressCreep;
   const [px, py, pz] = ['x', 'y', 'z'].map(axis => Number(pressState.status.mpos[axis]));
-  press(`$SIM/toolsetter=${px},${py},${pz + 1}`);
+  press(`$SIM/toolsetter=${px},${py},${pz + 5}`);
   await expect(setterCheck).toHaveText('Setter: passed', { timeout: 15000 });
   await expect(widget.locator('#message')).toHaveText('Setter press test passed: the toolsetter stopped Z.');
   // (c) FluidNC's toolsetter input, Pn:T, is the toolsetter touch.
@@ -994,20 +996,24 @@ async function exerciseProbe({ page, socket, token, browserErrors, state }) {
   await expect(touch).toHaveAttribute('data-touch', 'none');
 
   // Z zero + setter reference, 5 mm over the stock: tap the stylus during the
-  // tap gate, release it during the G4 P2 that follows, then the block probes
-  // the stock and the setter.
+  // tap gate and release it during the G4 P2 that follows, then the block
+  // probes the stock and the setter. The widget takes the tap from the raw
+  // status report it asks for on the gate's ACK, so the stylus is released on
+  // that report (a socket event, well inside the 2 s dwell), not on a DOM check.
   await move('G53 G0 Z-5', [px, py, -5]);
   await move(`G53 G0 X${stock.xMin + 20} Y0`, [stock.xMin + 20, 0, -5]);
   await move(`G53 G0 Z${stock.top + 5}`, [stock.xMin + 20, 0, stock.top + 5]);
   const tapCreep = creeping(stock.top + 5);
   const dwell = event(socket, 'serialport:write', line => line.trim() === 'G4 P2', 30000);
+  const tapReport = event(socket, 'serialport:read', line => /^<[^>]*\|Pn:[A-Z]*P/.test(line), 30000);
   await widget.getByRole('button', { name: 'Z zero + setter reference (3D probe only)', exact: true }).click();
   const [, tapState] = await tapCreep;
   const [tx, ty, tz] = ['x', 'y', 'z'].map(axis => Number(tapState.status.mpos[axis]));
-  press(`$SIM/probe=${tx - 1},${tx + 1},${ty - 1},${ty + 1},${tz + 1}`);
-  await expect(widget.locator('#tc-prompt-text')).toHaveText('Tap seen: probing the stock, then the setter.');
+  press(`$SIM/probe=${tx - 1},${tx + 1},${ty - 1},${ty + 1},${tz + 5}`);
   await dwell;
+  await tapReport;
   press(stockBox);
+  await expect(widget.locator('#tc-prompt-text')).toHaveText('Tap seen: probing the stock, then the setter.');
   await expect(widget.locator('#message')).toHaveText('Work Z0 and setter reference stored.', { timeout: 60000 });
   await expect(reference).toHaveAttribute('data-state', 'ok');
   await expect(widget.locator('#tc-state')).toHaveText('OK');
