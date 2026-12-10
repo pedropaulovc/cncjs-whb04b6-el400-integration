@@ -42,11 +42,15 @@ to use Edge locally instead of Playwright's bundled Chromium.
 CI runs setup and these tests on Windows and Linux. Hardware WebHID permission
 and physical motion still require the operator checks in the README.
 
-The probe scenario embeds `/probe/`, places the simulated probe surface, runs a
-Z-only Z Probe zeroing and checks the G54 Z offset (contact Z minus puck
-thickness). It then touches only the simulated toolsetter and checks that `Pn:T`
-lights the widget's touch indicator and enables **Start probe** with
-**Connection test** on.
+The probe scenario sets CNCjs's Tool Change Policy to "Send M6 commands"
+through `/api/tool`, embeds `/probe/`, and checks that the widget sets the policy
+back to "Ignore M6 commands" and shows `M6 policy: Ignore M6`. It then runs a
+bottom-left Zero X against the simulated stock, with the connection test lighting
+the touch indicator for `Pn:P` before **Start probe** enables, and checks G54 X
+(latched trigger plus tip radius). On the Tool change tab it runs the **Setter
+press test** (`Pn:T`), **Z zero + setter reference** with a simulated stylus tap,
+and **Measure tool** with a 3 mm longer tool, checking G54 Z, R and the length
+difference in the Reference panel.
 
 Publish pendant, EL400, conversational, dechatter or probe widget changes as an npm
 release from the respective repository before updating this integration. Install
