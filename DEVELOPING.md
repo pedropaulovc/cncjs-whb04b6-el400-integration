@@ -42,7 +42,9 @@ to use Edge locally instead of Playwright's bundled Chromium.
 CI runs setup and these tests on Windows and Linux. Hardware WebHID permission
 and physical motion still require the operator checks in the README.
 
-The probe scenario embeds `/probe/`, places the simulated probe surface, runs a
+The probe scenario first sets CNCjs's Tool Change Policy to "Send M6 commands"
+through `/api/tool` and checks that the widget sets it back to "Ignore M6
+commands" and shows `M6 policy: Ignore M6`. It embeds `/probe/`, places the simulated probe surface, runs a
 Z-only Z Probe zeroing and checks the G54 Z offset (contact Z minus puck
 thickness). It then touches only the simulated toolsetter and checks that `Pn:T`
 lights the widget's touch indicator and enables **Start probe** with

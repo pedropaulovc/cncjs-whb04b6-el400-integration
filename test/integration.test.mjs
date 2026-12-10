@@ -281,7 +281,7 @@ async function withRealWidgets(t, scenario) {
     return;
   }
   if (scenario === 'probe') {
-    await exerciseProbe({ page, socket, token, browserErrors, state: () => latestState });
+    await exerciseProbe({ page, socket, base, token, browserErrors, state: () => latestState });
     return;
   }
   if (scenario === 'clearance') {
@@ -879,10 +879,25 @@ test('real CNCjs probe widget zeroes X, runs the setter-reference tool change an
   await withRealWidgets(t, 'probe');
 });
 
-// cncjs-probe 0.2.0 against the simulator: its blocks use FluidNC's latched
+// cncjs-probe 0.2.1 against the simulator: its blocks use FluidNC's latched
 // trigger (#5061-5063), [ ] expressions, G10 L2 into G54 and G59.3 and an
 // o-word interlock, which the simulator evaluates as FluidNC 4.1.1 does.
-async function exerciseProbe({ page, socket, token, browserErrors, state }) {
+async function exerciseProbe({ page, socket, base, token, browserErrors, state }) {
+  const toolUrl = `${base}/api/tool`;
+  const toolPolicy = async () => {
+    const response = await fetch(toolUrl, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(response.status, 200);
+    return (await response.json()).toolChangePolicy;
+  };
+  // CNCjs on "Send M6 commands" (1): the widget must put it back to
+  // "Ignore M6 commands" (0) on its own when it joins the port.
+  const sendM6 = await fetch(toolUrl, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ toolChangePolicy: 1 }),
+  });
+  assert.equal(sendM6.status, 200);
+  assert.equal(await toolPolicy(), 1);
   // Machine coordinates. The stock is a $SIM/probe box: its X min edge is the
   // one Zero X from the bottom left finds, its top the one Z zero finds.
   const stock = { xMin: 20, xMax: 60, yMin: -50, yMax: 50, top: -30 };
@@ -935,7 +950,9 @@ async function exerciseProbe({ page, socket, token, browserErrors, state }) {
   const widget = page.frameLocator('iframe[name="probe"]');
   const touch = widget.getByTestId('touch-status');
   const button = name => widget.getByRole('button', { name, exact: true });
-
+  await expect(widget.locator('#tc-policy')).toHaveText('M6 policy: Ignore M6', { timeout: 15000 });
+  await expect(widget.locator('#tc-policy')).toHaveAttribute('data-state', 'pinned');
+  assert.equal(await toolPolicy(), 0);
   // (a) Zero X from the bottom left corner.
   await button('Zero').click({ timeout: 15000 });
   await button('X').click();

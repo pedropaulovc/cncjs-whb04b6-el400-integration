@@ -1,7 +1,7 @@
 # Probing and tool changes: operator manual
 
 For Pedro's router: FluidNC 4.1.1 and CNCjs 1.11.5, with a XUNKUANER WP-500 3D probe and a Bobbercycle toolsetter.
-Version 2026-12-09. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07.
+Version 2026-12-09. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07. The screenshots predate cncjs-probe 0.2.1 and don't show its **M6 policy** line. Appendix D lists the later M6 checks and whether each ran on the machine or in the simulator.
 
 | Item | Value |
 | --- | --- |
@@ -44,15 +44,17 @@ Version 2026-12-09. The procedure, numbers and screenshots come from live runs o
    ![Connection widget](img/fig-connection.png)
 
 2. **Widgets.** Under Manage Widgets, turn on the **Console**, **Grbl** and **Tool** widgets, plus a **Custom Widget** with title `Probe` and URL `/probe/`. Turn off CNCjs's built-in **Probe** widget; the custom Probe widget replaces it. The **Macro** widget is optional; it is only needed for the fallback in Appendix C.
-3. **Tool widget.** Only one value matters: **Tool Change Position Z = −5**. Leave the policy to the Probe widget (step 4).
+3. **Tool widget.** Only one value matters: **Tool Change Position Z = −5**, and the policy stays on **Ignore M6 commands (Default)**.
    - The pendant's **Safe-Z** and **W-Home** buttons retract to that height, so they stay safe with long tools. The Probe widget doesn't use that height.
-   - The field only appears under a "Manual Tool Change" policy. Pick **Manual Tool Change (WCS)** temporarily and set Z to −5 (each field saves when you leave it). The value is kept. The Probe widget sets the policy back to **Ignore M6 commands** at its next check: when it joins or reopens the port, and when a program starts or resumes.
+   - The field only appears under a "Manual Tool Change" policy. Pick **Manual Tool Change (WCS)** temporarily, set Z to −5 (each field saves when you leave it), then switch back to **Ignore M6 commands (Default)**. The value is kept.
+   - The Probe widget also sets the policy to **Ignore M6 commands**, but only when it joins or reopens the port and when a program starts or resumes. Don't leave the policy on Manual for it to catch.
 
    ![Tool Change Z](img/fig-tool-z.png) ![Tool widget policy](img/fig-tool.png)
 
 4. **Probe widget.** Open the **Tool change** tab. The top line shows the port and state; under it the touch indicator reads **No touch**. Under **Setup**, the line **M6 policy: Ignore M6** means the widget set CNCjs's Tool Change Policy to **Ignore M6 commands** and read it back.
+   - The line shows the widget's last check, not the live value. A policy changed in the Tool widget afterwards doesn't show until the next check.
    - If CNCjs held another policy, a note says so and that the widget changed it.
-   - Any other value, **unreadable** or **not read yet** keeps **Resume program** locked at an M6. If it doesn't change to **Ignore M6** after a port reopen, set **Ignore M6 commands (Default)** in the Tool widget.
+   - Any other value, **unreadable** or **not read yet** keeps **Resume program** locked at an M6. Before a job, set **Ignore M6 commands (Default)** in the Tool widget, then close and reopen the port in the Connection widget so the widget checks again. Never reopen the port while a program is paused.
 
    ![Probe widget, Tool change tab](img/fig-widget-toolchange.png)
 
@@ -99,7 +101,7 @@ Version 2026-12-09. The procedure, numbers and screenshots come from live runs o
 
   ![Grbl widget modal groups](img/fig-grbl.png)
 
-- [ ] **M6 policy: Ignore M6** under the Probe widget's **Setup**.
+- [ ] **Tool Change Policy:** the Tool widget shows **Ignore M6 commands (Default)**, and the Probe widget's **Setup** reads **M6 policy: Ignore M6**.
 - [ ] **Reference panel:** **State** reads **OK** once a reference exists, and the TLO is 0.000. **Unknown** means it was not read yet: click **Status**.
 - [ ] **Setter top is clean.** A chip on the button adds its thickness one-for-one to the next tool length.
 - [ ] **Setter press test**, once per page load, before any setter search. Run it over the setter, e.g. right after **Go to tool change**, which is always available. It switches the spindle off first.
@@ -207,6 +209,8 @@ The Probe widget's Tool change tab shows the panel **Program paused at M6 (…)*
 
 **Resume program** stays off until a Measure finished in this pause with the reference OK. Clicking Go or Measure again, a failed line, Stop, an alarm, a reset or a Zero routine lock it again. **Z zero** and **Setter reference** are off while a program is paused.
 
+It also stays off unless the Setup line reads **M6 policy: Ignore M6**. With another policy, or one that could not be read, the panel says "this pause is not the widget's to resume: stop the program in CNCjs." Stop the program, set the policy (see the troubleshooting table), and restart the job from that tool change.
+
 CNCjs's own **Resume** (▶) in the toolbar above the visualizer is **not** gated: it resumes whether or not the new tool was measured. Use **Resume program** in the widget instead.
 
 ![CNCjs toolbar Resume](img/fig-resume-toolbar.png)
@@ -254,6 +258,7 @@ The interlock alarm (first row) looks like this in the console:
 | "The toolsetter fired during the tap gate, not the 3D probe, so the probe is not proven: stopped before the stock search." | Something pressed the setter during Z zero's tap gate | The machine is in feed hold: Reset in CNCjs, Unlock if needed, Status, then **Setter press test** (the reset leaves the setter **not verified**), then run Z zero again. |
 | "The connection to CNCjs was lost. … did not finish." | The widget's tab lost its connection to CNCjs. The step may still be running in CNCjs. | Check where the machine is and what the console says, then Status before any other step. Run the Setter press test again if the setter reads **not verified**. |
 | A jog ends in a soft-limit alarm | The jog target was beyond machine travel (Z runs from −356 to 0), e.g. a 100 mm step | Unlock, choose a smaller step. Homing is kept. |
+| "Could not read or set CNCjs's Tool Change Policy …" or "CNCjs Tool Change Policy was … and still reads … after setting it to Ignore M6 commands"; Setup doesn't read **M6 policy: Ignore M6** | The widget couldn't set the policy to **Ignore M6 commands**. An `M6` may not pause the program, and **Resume program** stays locked. | With no program running: set **Ignore M6 commands (Default)** in the Tool widget, close and reopen the port, and check the Setup line. At an M6 pause, stop the program in CNCjs first. |
 
 ## Appendix A: degraded modes
 
@@ -523,3 +528,7 @@ FluidNC won't probe slower than about 12 mm/min, measured: 1 mm took 5 s at both
 | Widget Go to tool change + Measure tool, same tool | G54 Z changed by 0.000 |
 | Setter lock | **Setter: failed** kept the four setter buttons off; **Setter: passed** turned them on |
 | Trigger-based X zero on the 24.130 mm gauge block (2026-12-07) | right face read 24.1217 at F30, an error of −0.008 mm |
+| Sent `M6` with FluidNC 4.1.1 `NoSpindle`, on the machine | acknowledged in about 0.5 s; the program carried on |
+| `M6` without `%wait`, CNCjs 1.11.5 with a planner-modelling simulator | banner 3.6 s after the previous resume, while the facing ran another 150 s |
+| `%wait` before the `M6`, same simulator | paused at 154 s with the machine Idle |
+| cncjs-probe 0.2.1 joining with CNCjs on "Send M6 commands", integration test | policy set back to Ignore M6 commands; Setup reads **M6 policy: Ignore M6** |
