@@ -897,6 +897,7 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
     body: JSON.stringify({ toolChangePolicy: 1 }),
   });
   assert.equal(sendM6.status, 200);
+  assert.deepEqual(await sendM6.json(), { err: false });
   assert.equal(await toolPolicy(), 1);
   // Machine coordinates. The stock is a $SIM/probe box: its X min edge is the
   // one Zero X from the bottom left finds, its top the one Z zero finds.
