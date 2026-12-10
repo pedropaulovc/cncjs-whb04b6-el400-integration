@@ -1,11 +1,11 @@
 # Probing and tool changes: operator manual
 
 For Pedro's router: FluidNC 4.1.1 and CNCjs 1.11.5, with a XUNKUANER WP-500 3D probe and a Bobbercycle toolsetter.
-Version 2026-12-07. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07.
+Version 2026-12-09. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07.
 
 | Item | Value |
 | --- | --- |
-| Where it runs | **Probe widget → Tool change** tab (cncjs-probe 0.2.0); XY zero on its **Zero** tab. The CNCjs macros are the fallback (Appendix C). |
+| Where it runs | **Probe widget → Tool change** tab (cncjs-probe 0.2.1); XY zero on its **Zero** tab. The CNCjs macros are the fallback (Appendix C). |
 | 3D probe | `Pn:P`, normally open, jack P5, `probe/pin: gpio.5:low:pu` |
 | Toolsetter | `Pn:T`, normally closed, Z jack P21, `probe/toolsetter_pin: gpio.21:pu` |
 | Toolsetter position (machine) | X −531.006, Y −150.781 |
@@ -32,8 +32,9 @@ Version 2026-12-07. The procedure, numbers and screenshots come from live runs o
 - **The setter lock.** A setter that never triggers would let a setter search drive the tool into it at F800. So the four buttons that search for the setter (**Z zero + setter reference**, **Setter reference with current tool**, **Measure tool** and **Setter check**, also Measure in the M6 panel) stay off until a **Setter press test** has passed in this browser page. Nothing is stored: every page load needs one press.
 - **XY zero comes from the trigger plus the tip radius.** The Zero tab's XY, X and Y routines set G54 X/Y from the latched trigger (`#5061`, `#5062`), plus or minus half the **effective tip diameter**: the size the ball acts as when the probe triggers, a little under its real size because the stylus bends first. They never touch Z, G59.3 or the tool length offset.
 - **Long tools.** All XY travel happens at Z −5. The setter search starts from the swap height, Z −85, so the head never moves fast toward the setter. A tool fits if its tip is still above the setter with the spindle at −85. The 13/32 jobber drill in its chuck (about 184 mm below the spindle nose) cleared it by 111 mm.
-- **M6 in a program only pauses.** CNCjs shows a banner; the widget shows an M6 panel with **Go to tool change**, **Measure tool** and **Resume program**.
+- **M6 in a program only pauses.** CNCjs shows a banner; the widget shows an M6 panel with **Go to tool change**, **Measure tool** and **Resume program**. That needs CNCjs's Tool Change Policy on **Ignore M6 commands**, which the Probe widget sets itself.
   - The fully automatic CNCjs tool-change mode ("Manual Tool Change (Custom Probing)") is not used. CNCjs 1.11.5 erases its custom probe commands every time a CNCjs page loads (reproduced three times). After that, a tool change would silently skip the measurement.
+  - "Send M6 commands" is not used either. FluidNC 4.1.1 with `NoSpindle` acknowledges a sent `M6` in about 0.5 s and carries on, so the program never stops for the swap.
 - **The safety logic is in the G-code.** The interlock, the latched trigger height and the tap gates run in the controller. The widget only prompts, follows each step and reads the result. With default settings each button sends the same G-code as the macro it replaces.
 
 ## 2. One-time setup in CNCjs
@@ -43,13 +44,15 @@ Version 2026-12-07. The procedure, numbers and screenshots come from live runs o
    ![Connection widget](img/fig-connection.png)
 
 2. **Widgets.** Under Manage Widgets, turn on the **Console**, **Grbl** and **Tool** widgets, plus a **Custom Widget** with title `Probe` and URL `/probe/`. Turn off CNCjs's built-in **Probe** widget; the custom Probe widget replaces it. The **Macro** widget is optional; it is only needed for the fallback in Appendix C.
-3. **Tool widget.** Only one value matters: **Tool Change Position Z = −5**, and the policy stays on **Ignore M6 commands (Default)**.
-   - The pendant's **Safe-Z** and **W-Home** buttons retract to that height, so they stay safe with long tools. The Probe widget doesn't read the Tool widget at all.
-   - The field only appears under a "Manual Tool Change" policy. Pick **Manual Tool Change (WCS)** temporarily, set Z to −5 (each field saves when you leave it), then switch back to **Ignore M6 commands (Default)**. The value is kept.
+3. **Tool widget.** Only one value matters: **Tool Change Position Z = −5**. Leave the policy to the Probe widget (step 4).
+   - The pendant's **Safe-Z** and **W-Home** buttons retract to that height, so they stay safe with long tools. The Probe widget doesn't use that height.
+   - The field only appears under a "Manual Tool Change" policy. Pick **Manual Tool Change (WCS)** temporarily and set Z to −5 (each field saves when you leave it). The value is kept. The Probe widget sets the policy back to **Ignore M6 commands** at its next check: when it joins or reopens the port, and when a program starts or resumes.
 
    ![Tool Change Z](img/fig-tool-z.png) ![Tool widget policy](img/fig-tool.png)
 
-4. **Probe widget.** Open the **Tool change** tab. The top line shows the port and state; under it the touch indicator reads **No touch**.
+4. **Probe widget.** Open the **Tool change** tab. The top line shows the port and state; under it the touch indicator reads **No touch**. Under **Setup**, the line **M6 policy: Ignore M6** means the widget set CNCjs's Tool Change Policy to **Ignore M6 commands** and read it back.
+   - If CNCjs held another policy, a note says so and that the widget changed it.
+   - Any other value, **unreadable** or **not read yet** keeps **Resume program** locked at an M6. If it doesn't change to **Ignore M6** after a port reopen, set **Ignore M6 commands (Default)** in the Tool widget.
 
    ![Probe widget, Tool change tab](img/fig-widget-toolchange.png)
 
@@ -96,7 +99,7 @@ Version 2026-12-07. The procedure, numbers and screenshots come from live runs o
 
   ![Grbl widget modal groups](img/fig-grbl.png)
 
-- [ ] **Tool Change Policy** is **Ignore M6 commands (Default)**.
+- [ ] **M6 policy: Ignore M6** under the Probe widget's **Setup**.
 - [ ] **Reference panel:** **State** reads **OK** once a reference exists, and the TLO is 0.000. **Unknown** means it was not read yet: click **Status**.
 - [ ] **Setter top is clean.** A chip on the button adds its thickness one-for-one to the next tool length.
 - [ ] **Setter press test**, once per page load, before any setter search. Run it over the setter, e.g. right after **Go to tool change**, which is always available. It switches the spindle off first.
@@ -189,7 +192,7 @@ The 3D probe has no separate daily test. **Z zero + setter reference** tests it 
 
 ## 5. Tool change during a program (M6)
 
-When the program reaches `M6`, CNCjs pauses and shows:
+When the program reaches `M6`, CNCjs pauses and shows the banner below. Wait until the CNCjs header reads **Idle** before any step: without a `%wait` before the `M6` (end of this section), the pause comes while the previous tool is still cutting.
 
 ![M6 banner](img/fig-m6-banner.png)
 
@@ -198,7 +201,7 @@ The Probe widget's Tool change tab shows the panel **Program paused at M6 (…)*
 1. Click **Go to tool change** in the panel.
 2. Swap the tool.
 3. Click **Measure tool**. Check the Reference panel: **New G54 Z** changed by the length difference, and **State OK**. The panel says "Tool measured. Check the new work Z0, then Resume program."
-4. Click **Resume program**.
+4. Click **Resume program** once the header reads **Idle**.
 
 ![M6 panel](img/fig-widget-m6.png)
 
@@ -208,7 +211,11 @@ CNCjs's own **Resume** (▶) in the toolbar above the visualizer is **not** gate
 
 ![CNCjs toolbar Resume](img/fig-resume-toolbar.png)
 
-The program continues from the head parked at Z −5 over the setter. The widget leaves FluidNC in `G0 G21 G90 G94 G49 G54`, spindle off, feed F30. Check once that your post processor writes these after each `M6`:
+The program continues from the head parked at Z −5 over the setter. The widget leaves FluidNC in `G0 G21 G90 G94 G49 G54`, spindle off, feed F30. Check once that your post processor writes:
+
+- `%wait` on its own line before each `M6` (and `M0`), ahead of its `%msg`. CNCjs pauses when it queues the `M6`, up to a planner's worth of moves ahead, while those moves still run. `%wait` holds the stream until the machine is Idle, so the pause comes with the old tool stopped. It has to come before the `%msg`, because CNCjs's `%wait` takes a pending `%msg` as its own hold message.
+
+Then, after each `M6`:
 
 - `M3 S…`, because the tool change switches the spindle **off** and nothing switches it back on;
 - `G20`, for inch programs: the tool change switches to millimetres, and an inch program that only sets `G20` in its header would run the rest of the job 25.4× too small;
@@ -223,6 +230,7 @@ The program continues from the head parked at Z −5 over the setter. The widget
 - **G54 only.** The widget reads and writes G54 (`P1`, `#5223`).
 - **Don't edit G59.3 by hand.** It holds the setter reference.
 - **After any alarm:** Unlock, then click **Status** right away, before any jog, MDI line or other step. An alarm in the middle of a step can leave relative mode (G91) or a probe motion mode (G38.2) active; Status restores `G21 G94 G90 G49` and switches back to `G0`.
+- **Don't Resume until the machine reads Idle.** A Resume pressed while the previous tool is still cutting runs the next section on that tool.
 - **Stop** (red, while a step runs) clears the rest of the step and puts the machine in feed hold. Resuming from the hold finishes the motion that was running, e.g. a setter search going down: to abort it, use **Reset** in CNCjs. Afterwards: Unlock if needed, then **Status** (it restores `G90` and `G21` and switches back to `G0`; the stopped step may have left `G91` or `G38.2`), then the **Setter press test** again if the Setup line shows **Setter: not verified**.
 
 ## 7. Troubleshooting
@@ -306,7 +314,7 @@ Live result 2026-12-07, WP-500 with its stock M4 × 30 stylus and φ3 ruby ball 
 
 ## Appendix C: macro fallback
 
-Use the CNCjs macros only when the Probe widget is unavailable. They send the same G-code as the widget's buttons with default settings, but nothing locks the setter buttons, prompts or reads the result: run **6 Setter press test** yourself and read the `$#` lines in the console.
+Use the CNCjs macros only when the Probe widget is unavailable. They send the same G-code as the widget's buttons with default settings, but nothing locks the setter buttons, prompts or reads the result: run **6 Setter press test** yourself and read the `$#` lines in the console. Nothing sets the Tool Change Policy either: check that the Tool widget shows **Ignore M6 commands (Default)**.
 
 Without the widget there is no touch indicator, and `[PRB:…:1]` in the console appears for either input. So during macro 6, prove that the setter fired in one of two ways:
 
@@ -343,7 +351,7 @@ Clicking a macro's ▶ opens a confirmation showing its G-code. Click **Run**.
 
 ![Run Macro dialog](img/fig-run-confirm.png)
 
-**Using them.** Follow the manual with the macro in place of each button. Check after macros 0, 3 and 5 that the `$#` lines show **G59.3 X equal to G54 Z** and **G59.3 Y = 1**. At an `M6`, run 4, swap, run 5, check the `$#` lines, then press CNCjs's toolbar **Resume**.
+**Using them.** Follow the manual with the macro in place of each button. Check after macros 0, 3 and 5 that the `$#` lines show **G59.3 X equal to G54 Z** and **G59.3 Y = 1**. At an `M6`, wait for **Idle**, run 4, swap, run 5, check the `$#` lines, then press CNCjs's toolbar **Resume**.
 
 > Never put `$G` in a CNCjs macro. CNCjs hides the controller's reply to `$G`, so the macro waits forever at that line. If a macro stops partway with no `ok` on the last console line, close and reopen the port in the Connection widget to clear the stuck queue.
 
