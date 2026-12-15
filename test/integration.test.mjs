@@ -1102,7 +1102,7 @@ async function exerciseSharedClearance({ page, pendantFrame, socket, writes, bas
     await poll(() => state().parserstate?.modal?.units).toBe('G20');
   };
   const clearanceCommands = start => writes.slice(start).map(line => line.trim())
-    .filter(line => /\b(?:G53|G54)\b/.test(line));
+    .filter(line => line && line !== '$G' && line !== '?' && !/[\x80-\xff]/.test(line));
 
   await pendantFrame.getByText('Pendant settings', { exact: true }).click();
   await expect(pendantFrame.locator('#thickness')).toHaveCount(0);
@@ -1113,7 +1113,7 @@ async function exerciseSharedClearance({ page, pendantFrame, socket, writes, bas
   // Machine coordinates differ from work coordinates on all three axes.
   // This distinguishes G53 Z from a work-coordinate retract and makes W-Home
   // prove it returns XY only, without a final move to work Z0.
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G21 G10 L20 P1 X2 Y3 Z4');
+  socket.emit('command', 'SIMULATOR', 'gcode', 'G21 G54 G10 L20 P1 X2 Y3 Z4');
   await poll(() => position('wpos')).toEqual([2, 3, 4]);
   const initial = position('mpos');
   await configureTool({ toolChangeZ: -12.5 });
@@ -1123,22 +1123,36 @@ async function exerciseSharedClearance({ page, pendantFrame, socket, writes, bas
   await press(0x09);
   assert.equal((await safeRead).method(), 'GET');
   await idleAt([initial[0], initial[1], -12.5]);
-  assert.equal(state().parserstate.modal.units, 'G21', 'Stored clearance remains metric after a G20 start');
-  assert.deepEqual(clearanceCommands(safeStart), ['G21 G53 G0 G90 Z-12.5']);
+  assert.equal(state().parserstate.modal.units, 'G20', 'Safe-Z must preserve G20 instead of switching to G21');
+  assert.equal(state().parserstate.modal.distance, 'G90');
+  assert.deepEqual(clearanceCommands(safeStart), ['G20 G53 G0 G90 Z-0.492126']);
 
   // Editing CNCjs's shared setting must affect the very next physical keypress.
+  // Also prove W-Home preserves G20, G91, and a non-G54 active WCS (G55) while
+  // moving to G55 X0 Y0 rather than switching to G54.
+  socket.emit('command', 'SIMULATOR', 'gcode', 'G21 G55 G10 L20 P2 X4 Y5 Z6');
+  await poll(() => state().parserstate?.modal?.wcs).toBe('G55');
+  await poll(() => position('wpos')).toEqual([4, 5, 6]);
   await configureTool({ toolChangeZ: -8.25 });
   await startInInches();
+  socket.emit('command', 'SIMULATOR', 'gcode', 'G91');
+  await poll(() => state().parserstate?.modal?.distance).toBe('G91');
   const homeStart = writes.length;
   const homeRead = page.waitForRequest(toolUrl);
   await press(0x0a);
   assert.equal((await homeRead).method(), 'GET');
-  await idleAt([initial[0] - 2, initial[1] - 3, -8.25]);
+  await idleAt([initial[0] - 4, initial[1] - 5, -8.25]);
   assert.deepEqual(position('wpos').slice(0, 2), [0, 0]);
   assert.notEqual(position('wpos')[2], 0, 'W-Home must leave Z at machine clearance, not work Z0');
+  await poll(() => state().parserstate?.modal?.distance).toBe('G91');
+  assert.equal(state().parserstate.modal.units, 'G20', 'W-Home must preserve G20');
+  assert.equal(state().parserstate.modal.wcs, 'G55', 'W-Home must preserve active WCS instead of switching to G54');
   assert.deepEqual(clearanceCommands(homeStart), [
-    'G21 G53 G0 G90 Z-8.25', 'G21 G54 G0 G90 X0 Y0',
+    'G20 G53 G0 G90 Z-0.324803', 'G20 G0 G90 X0 Y0', 'G91',
   ]);
+  socket.emit('command', 'SIMULATOR', 'gcode', 'G90 G54');
+  await poll(() => state().parserstate?.modal?.wcs).toBe('G54');
+  await poll(() => state().parserstate?.modal?.distance).toBe('G90');
 
   // Gate a real authenticated read, not a synthetic success response, and press
   // the physical Stop key before delivering the server's configured height.

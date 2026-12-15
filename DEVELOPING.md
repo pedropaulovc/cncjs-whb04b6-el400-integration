@@ -24,8 +24,9 @@ It also checks that queued +7/−1 mm jogs complete without extra status queries
 The shared server/browser fixture runs separate motion-safety, controls, and
 shared-Tool-setting scenarios, each with its own 90-second deadline. The shared
 setting scenario presses physical Safe-Z/W-Home inputs against real CNCjs,
-checks metric machine clearance after a G20 start, verifies a changed setting
-on the next press, and cancels a pending read with Stop. The controls scenario checks
+checks metric machine clearance converted to inches while keeping G20 active,
+verifies a changed setting on the next press while preserving G91 and a non-G54 WCS,
+and cancels a pending read with Stop. The controls scenario checks
 EL400-to-controller and external-controller G20/G21 changes without echo,
 physical WPos/datum preservation across unit conversion (including an ABS preset
 queued behind a conflicting G21 during an Idle-reporting dwell), rejected busy/disconnected
