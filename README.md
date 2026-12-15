@@ -325,10 +325,14 @@ canceled even during a dwell, when GRBL reports Idle. With no active program,
 Stop at Idle or during jogging does not switch off the spindle. Follow the controller's unlock/homing procedure
 after a reset. Before using Safe-Z, W-Home, or Probe-Z, configure CNCjs's **Tool**
 widget. **Tool Change Position Z** is a machine-coordinate Z in millimetres;
-Safe-Z retracts there, and W-Home retracts there before moving to G54 work X0 Y0,
+Safe-Z retracts there, and W-Home retracts there before moving to active WCS work X0 Y0,
 leaving Z at clearance (it does not move to work Z0). **Touch Plate Height** is
 the probe plate thickness in millimetres; Probe-Z retains its **50 mm** downward
-search and **3 mm** retract. CNCjs defaults an unset Tool Change Position Z to
+search at **120 mm/min** (G94) and **3 mm** retract and sets the active WCS Z offset
+(`G10 L20 P0`). All three query live `$G` parser state on each press, emit commands in
+the active G20/G21 units (converting CNCjs's metric Tool settings to inches under G20
+instead of switching to G21), keep the active work coordinate system, and restore
+G90/G91 (and G93 on Probe-Z) on completion. CNCjs defaults an unset Tool Change Position Z to
 **0 mm** and an unset Touch Plate Height to **0 mm**; neither default is a safety
 guarantee. Set and check both against the actual machine, tool, and plate.
 Present invalid settings or failed reads block the action rather than falling
