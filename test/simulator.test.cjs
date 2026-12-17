@@ -800,6 +800,94 @@ test('$/probe answers with the FluidNC probe section', () => {
     '  check_mode_start: true', '  hard_stop: false', '  probe_hard_limit: false', 'ok']);
 });
 
+test('named parameters, EXISTS and D debug output model FluidNC 4.x', () => {
+  const { sim, command, lines } = machine();
+  // Save/restore G20 via #<_metric> -> #<_probe_metric> -> G[20 + #<_probe_metric>]
+  command('G20');
+  command('#<_probe_metric>=#<_metric>');
+  assert.equal(lines.at(-1), 'ok');
+  command('G21');
+  assert.equal(sim.units, 'G21');
+  command('G[20 + #<_probe_metric>]');
+  assert.equal(lines.at(-1), 'ok');
+  assert.equal(sim.units, 'G20');
+  // Same sequence from G21 restores G21
+  command('G21');
+  command('#<_probe_metric>=#<_metric>');
+  command('G20');
+  command('G[20 + #<_probe_metric>]');
+  assert.equal(sim.units, 'G21');
+
+  // EXISTS[#<name>] and D<expr> for the volatile setter marker
+  const beforeMissing = lines.length;
+  for (const text of ['o100 if [EXISTS[#<_cncjs_setter_ok>]]', 'D#<_cncjs_setter_ok>', 'o100 endif']) command(text);
+  assert.deepEqual(lines.slice(beforeMissing), ['ok', 'ok', 'ok'], 'unset marker skips D without error');
+
+  command('#<_cncjs_setter_ok>=424242');
+  command('#<local_tmp>=7');
+  const beforePresent = lines.length;
+  for (const text of ['o100 if [EXISTS[#<_cncjs_setter_ok>]]', 'D#<_cncjs_setter_ok>', 'o100 endif']) command(text);
+  assert.deepEqual(lines.slice(beforePresent), ['ok', '[MSG:INFO: Value is 424242.000]', 'ok', 'ok']);
+
+  // Global named params survive soft reset (0x18), local named params do not.
+  sim.input(Buffer.from([0x18]));
+  const afterReset = lines.length;
+  command('D#<_cncjs_setter_ok>');
+  assert.deepEqual(lines.slice(afterReset), ['[MSG:INFO: Value is 424242.000]', 'ok']);
+  command('D#<local_tmp>');
+  assert.equal(lines.at(-1), 'error:2');
+
+  // Validation failures leave named params unchanged and emit no debug output.
+  const beforeErrors = lines.length;
+  for (const [text, code] of [
+    ['D#<_missing>', 2],
+    ['#<_metric>=0', 2],
+    ['#<_imperial>=1', 2],
+    ['#<_bad>=', 2],
+    ['#<> = 1', 2],
+    ['o100 if [EXISTS[1]]', 2],
+    ['o100 if [EXISTS[#5220]]', 2],
+    ['$J=G91 G21 X1 F100 #<_probe_metric>=0', 20],
+    ['$J=G91 G21 X1 F100 D5', 20],
+    ['G4 P0.1 #<_probe_metric>=0', 20],
+    ['G4 P0.1 D5', 20],
+    ['#<_cncjs_setter_ok>=1 G999', 20],
+    ['D99 G999', 20],
+  ]) {
+    command(text);
+    assert.equal(lines.at(-1), `error:${code}`, text);
+  }
+  assert.ok(!lines.slice(beforeErrors).some(l => l.startsWith('[MSG:INFO: Value is')), 'failed lines emit no D output');
+  command('D#<_cncjs_setter_ok>');
+  assert.equal(lines.at(-2), '[MSG:INFO: Value is 424242.000]');
+});
+
+test('active WCS #[5203 + #5220 * 20] and #5220 bounds guard work on G55 and alarm on G59.3', () => {
+  const { sim, command, lines } = machine();
+  command('G55');
+  command('G10 L2 P0 Z-30');
+  command('G10 L2 P9 X#[5203 + #5220 * 20] Y#5220 Z-40');
+  assert.deepEqual(sim.offsets[1], [0, 0, -30], 'G55 Z updated via P0');
+  assert.deepEqual(sim.offsets[8], [-30, 2, -40], 'G59.3 stores G55 Z copy and #5220=2');
+  for (const text of [
+    'o100 if [[#5220 LT 1] OR [#5220 GT 6]]',
+    'G91 G38.2 Z0.1 F10',
+    'o100 endif',
+    'o100 if [[#5381 NE #[5203 + #5220 * 20]] OR [#5382 NE #5220]]',
+    'G91 G38.2 Z0.1 F10',
+    'o100 endif',
+  ]) command(text);
+  sim.tick(2);
+  assert.equal(sim.state, 'Idle', 'G55 passes both guards');
+
+  // Switching to G59.3 (#5220=9) trips the #5220 bounds guard with ALARM:5.
+  command('G59.3');
+  for (const text of ['o100 if [[#5220 LT 1] OR [#5220 GT 6]]', 'G91 G38.2 Z0.1 F10', 'o100 endif']) command(text);
+  sim.tick(5);
+  assert.equal(sim.state, 'Alarm');
+  assert.ok(lines.includes('ALARM:5'));
+});
+
 test('CNCjs serial binding enumerates only simulator and rejects physical ports', async () => {
   const { install } = require('../simulator/register.cjs');
   const { SerialPort } = install();
