@@ -64,10 +64,10 @@ const FLOW_SYNTAX = 176;
 // FluidNC Parameters.cpp numbered parameters: first of three (X, Y, Z) per coordinate system.
 const COORDINATE_PARAMETERS = WORK_COORDINATE_SYSTEMS.map((_, i) => 5221 + 20 * i);
 // FluidNC Parameters.cpp predefined read-only named parameters.
-const PREDEFINED_NAMED_PARAMS = {
-  _METRIC: sim => (sim.units === 'G21' ? 1 : 0),
-  _IMPERIAL: sim => (sim.units === 'G20' ? 1 : 0),
-};
+const PREDEFINED_NAMED_PARAMS = new Map([
+  ['_METRIC', sim => (sim.units === 'G21' ? 1 : 0)],
+  ['_IMPERIAL', sim => (sim.units === 'G20' ? 1 : 0)],
+]);
 const NAMED_PARAM_NAME = /^[A-Z0-9_]+$/;
 // `$/probe` on the user's FluidNC 4.1.1 (Configuration/RuntimeSetting.cpp dumps the section;
 // Generator.h quotes values that contain a colon).
@@ -245,7 +245,8 @@ class GrblSimulator {
   }
 
   namedParameter(name) {
-    if (name in PREDEFINED_NAMED_PARAMS) return PREDEFINED_NAMED_PARAMS[name](this);
+    const predefined = PREDEFINED_NAMED_PARAMS.get(name);
+    if (predefined) return predefined(this);
     return name.startsWith('_') ? this.globalParams.get(name) : this.localParams.get(name);
   }
 
@@ -349,7 +350,7 @@ class GrblSimulator {
       if (letter === '#') {
         const parsed = this.readNamedParam(source, at + 1);
         if (parsed.error) return parsed.error;
-        if (source[parsed.at] !== '=' || parsed.name in PREDEFINED_NAMED_PARAMS) return BAD_NUMBER;
+        if (source[parsed.at] !== '=' || PREDEFINED_NAMED_PARAMS.has(parsed.name)) return BAD_NUMBER;
         const rhs = this.readValue(source, parsed.at + 1, mode);
         if (rhs.error) return rhs.error;
         if (mode !== 'check' && !Number.isFinite(rhs.value)) return INVALID_RESULT;

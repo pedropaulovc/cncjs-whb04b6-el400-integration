@@ -1,11 +1,11 @@
 # Probing and tool changes: operator manual
 
 For Pedro's router: FluidNC 4.1.1 and CNCjs 1.11.5, with a XUNKUANER WP-500 3D probe and a Bobbercycle toolsetter.
-Version 2026-12-16. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07. The screenshots predate cncjs-probe 0.2.2 (they don't show the **M6 policy** line or active WCS label). Appendix D lists later checks and whether each ran on the machine or in the simulator.
+Version 2026-12-16. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07. The screenshots predate cncjs-probe 0.2.3 (they don't show the **M6 policy** line or active WCS label). Appendix D lists later checks and whether each ran on the machine or in the simulator.
 
 | Item | Value |
 | --- | --- |
-| Where it runs | **Probe widget → Tool change** tab (cncjs-probe 0.2.2); XY zero on its **Zero** tab. The CNCjs macros are the fallback (Appendix C). |
+| Where it runs | **Probe widget → Tool change** tab (cncjs-probe 0.2.3); XY zero on its **Zero** tab. The CNCjs macros are the fallback (Appendix C). |
 | 3D probe | `Pn:P`, normally open, jack P5, `probe/pin: gpio.5:low:pu` |
 | Toolsetter | `Pn:T`, normally closed, Z jack P21, `probe/toolsetter_pin: gpio.21:pu` |
 | Toolsetter position (machine) | X −531.006, Y −150.781 |
@@ -36,7 +36,7 @@ Version 2026-12-16. The procedure, numbers and screenshots come from live runs o
 - **M6 in a program only pauses.** CNCjs shows a banner; the widget shows an M6 panel with **Go to tool change**, **Measure tool** and **Resume program**. That needs CNCjs's Tool Change Policy on **Ignore M6 commands**, which the Probe widget sets itself.
   - The fully automatic CNCjs tool-change mode ("Manual Tool Change (Custom Probing)") is not used. CNCjs 1.11.5 erases its custom probe commands every time a CNCjs page loads (reproduced three times). After that, a tool change would silently skip the measurement.
   - "Send M6 commands" is not used either. FluidNC 4.1.1 with `NoSpindle` acknowledges a sent `M6` in about 0.5 s and carries on, so the program never stops for the swap.
-- **The safety logic is in the G-code.** The interlock, the latched trigger height and the tap gates run in the controller. The widget only prompts, follows each step and reads the result. With default settings each button sends the same G-code as the macro it replaces.
+- **The safety logic is in the G-code.** The interlock, the latched trigger height, the tap gates, and the `G20`/`G21` save/restore run in the controller. The widget prompts, follows each step, verifies the volatile setter marker, and reads the result. (The fallback macros in Appendix C keep the simpler `G21`/`G54`-only core.)
 
 ## 2. One-time setup in CNCjs
 
@@ -90,7 +90,7 @@ Version 2026-12-16. The procedure, numbers and screenshots come from live runs o
 
    Settings are kept in the browser. If this browser ran an older version of the widget, its saved values are kept: check that **Effective tip diameter** reads 2.903 and **Slow find** reads 30. The tip diameter is calibrated at the Slow find feed (Appendix B).
 
-5. **Reference panel.** No setup. It fills in by itself once the machine is Idle: **Work Z0 (G54 Z)**, **Setter reference R (G59.3 Z)**, **Tool length offset (TLO)** and **State**.
+5. **Reference panel.** No setup. It fills in by itself once the machine is Idle: **Work Z0 (G54–G59 Z)** for the active WCS, **Setter reference R (G59.3 Z)**, **Tool length offset (TLO)** and **State**.
 6. **Check the setup** with **Status** (Tool change tab, Checks). It moves nothing and prints the probe pins and offsets in the console. It has to show exactly these pin lines and `TLO:0.000,0.000,0.000`.
 
    ![Status output](img/fig-console-status.png)
@@ -145,10 +145,10 @@ The 3D probe has no separate daily test. **Z zero + setter reference** tests it 
 3. On the **Tool change** tab click **Z zero + setter reference (3D probe only)**. The prompt says "Tap the stylus now. Z creeps up for about 30 s; no tap = ALARM 5." **Tap the stylus** sideways once. What should happen:
    - **Tap gate:** Z creeps up until your tap (5 mm at most). The prompt changes to "Tap seen: probing the stock, then the setter." No tap, or the probe is unplugged: ALARM 5 and nothing else moves. Don't keep the stylus deflected: the next probe move refuses to start while it reads touched (ALARM 4).
    - If the toolsetter fires during the tap gate instead, the widget stops the step (feed hold) before the stock search, because the probe was not proven.
-   - search down at F150 (max 20 mm), back off 2 mm, then a slow touch at F30. G54 Z is set to the trigger height;
+   - search down at F150 (max 20 mm), back off 2 mm, then a slow touch at F30. The active WCS Z (`G54`–`G59`) is set to the trigger height;
    - up to Z −5, over the setter, down to −85, then a search at F800, a 2 mm back-off and a slow touch at F30;
-   - **R** is stored in G59.3 Z, the G54 Z copy in G59.3 X and the "reference stored" mark in G59.3 Y; up to −5.
-4. Check the result: the message "Work Z0 and setter reference stored." and the Reference panel's **State OK**, with the new **Work Z0 (G54 Z)** and **Setter reference R (G59.3 Z)**.
+   - **R** is stored in G59.3 Z, the active WCS Z copy in G59.3 X and the active WCS index (`#5220`, `1`–`6`) in G59.3 Y; up to −5.
+4. Check the result: the message "Work Z0 and setter reference stored." and the Reference panel's **State OK**, with the new **Work Z0** (labeled with the active WCS, e.g. `Work Z0 (G54 Z)`) and **Setter reference R (G59.3 Z)**.
    - Example from 2026-12-07, with the probe held in the drill chuck: stock trigger −180.594 became G54 Z; setter trigger −211.238; G59.3 = −180.594, 1, −30.644, so the setter trigger was 30.644 mm below the stock top. The day before, 14 mm further along X, it was 30.681; with the widget, 30.650. Stock that isn't perfectly flat moves R by a few hundredths.
    - In the console, `PRB` lines can appear one line below the command that caused them. That is just CNCjs's console ordering.
 
@@ -161,10 +161,10 @@ The 3D probe has no separate daily test. **Z zero + setter reference** tests it 
 3. Click **Measure tool**. What should happen:
    - the interlock check;
    - over the setter, down to −85, then a search at F800, a back-off and a slow touch at F30;
-   - the new G54 Z is set, the interlock copy is refreshed, and the head goes up to −5.
+   - the new active WCS Z is set, the interlock copy is refreshed, and the head goes up to −5.
 
    At the top of the console you'll see `G91 G38.2 Z0.1 F10` followed by `ok`. That line sits inside the interlock. The controller acknowledges it and skips it when the reference is valid.
-4. Check the result: "Tool measured: work Z0 moved with the tool length." The Reference panel shows **Previous G54 Z**, **New G54 Z** and "The new tool is … mm longer/shorter than the previous one." **State** must read **OK**. A longer tool makes G54 Z higher (less negative); a shorter one makes it lower. Live examples:
+4. Check the result: "Tool measured: work Z0 moved with the tool length." The Reference panel shows **Previous work Z0**, **New work Z0** (labeled with the active WCS) and "The new tool is … mm longer/shorter than the previous one." **State** must read **OK**. A longer tool makes work Z0 higher (less negative); a shorter one makes it lower. Live examples (in G54):
 
    | Day, R | Tool in | Setter trigger | New G54 Z |
    | --- | --- | --- | --- |
@@ -203,7 +203,7 @@ The Probe widget's Tool change tab shows the panel **Program paused at M6 (…)*
 
 1. Click **Go to tool change** in the panel.
 2. Swap the tool.
-3. Click **Measure tool**. Check the Reference panel: **New G54 Z** changed by the length difference, and **State OK**. The panel says "Tool measured. Check the new work Z0, then Resume program."
+3. Click **Measure tool**. Check the Reference panel: **New work Z0** changed by the length difference, and **State OK**. The panel says "Tool measured. Check the new work Z0, then Resume program."
 4. Click **Resume program** once the header reads **Idle**.
 
 ![M6 panel](img/fig-widget-m6.png)
@@ -216,7 +216,7 @@ CNCjs's own **Resume** (▶) in the toolbar above the visualizer is **not** gate
 
 ![CNCjs toolbar Resume](img/fig-resume-toolbar.png)
 
-The program continues from the head parked at Z −5 over the setter. The widget leaves FluidNC in `G0 G21 G90 G94 G49 G54`, spindle off, feed F30. Check once that your post processor writes:
+The program continues from the head parked at Z −5 over the setter. The widget leaves FluidNC in `G0 G90 G94 G49`, with the prior `G20`/`G21` units and active WCS (`G54`–`G59`) restored, spindle off, feed F30. Check once that your post processor writes:
 
 - `%wait` on its own line before each `M6` (and `M0`), ahead of its `%msg`. CNCjs pauses when it queues the `M6`, up to a planner's worth of moves ahead, while those moves still run. `%wait` holds the stream until the machine is Idle, so the pause comes with the old tool stopped. It has to come before the `%msg`, because CNCjs's `%wait` takes a pending `%msg` as its own hold message.
 
@@ -248,7 +248,7 @@ The interlock alarm (first row) looks like this in the console:
 
 | What you see | Meaning | Fix |
 | --- | --- | --- |
-| Measure tool: "ALARM 5 right after the interlock (head at machine Z -4.9) means work Z0 changed after the reference, or none is stored" | Interlock: work Z0 changed after the last reference, or no reference was ever stored. Offsets unchanged. The setter search was never sent, so the setter stays **passed**. | Unlock, Status. Then either run **Z zero + setter reference** again with the 3D probe, or put back the tool that set Z0 and click **Setter reference with current tool**. |
+| Measure tool: "ALARM 5 right after the interlock (head at machine Z -4.9) means work Z0 changed after the reference, or none is stored" | Interlock: work Z0 changed after the last reference, the stored reference belongs to a different WCS (`Wrong WCS`), the active WCS is outside `G54`–`G59`, or no reference was ever stored. Offsets unchanged. The setter search was never sent, so the setter stays **passed**. | Unlock, Status. Switch back to the reference WCS (or a valid `G54`–`G59` WCS), then either run **Z zero + setter reference** again with the 3D probe, or put back the tool that set Z0 and click **Setter reference with current tool**. |
 | Z zero + setter reference: "ALARM 5 before the stock was touched means no tap within the gate, or the probe is unplugged or its battery is flat." | Tap gate: no tap within about 25 s. The setter stays **passed**. | Unlock, Status, plug in or change the CR2032, and run it again. |
 | Setter press test: **Setter: failed**, "That was the 3D probe, not the setter." | The stylus stopped the creep, not the setter | Run it again pressing only the setter plunger. |
 | Setter press test: **Setter: failed**, "ALARM 5 means the setter did not respond: do not measure tools until it is fixed." | The setter didn't respond to the press | Unlock, Status. Check the setter and its wiring before measuring any tool; see Appendix A. |
@@ -320,7 +320,7 @@ Live result 2026-12-07, WP-500 with its stock M4 × 30 stylus and φ3 ruby ball 
 
 ## Appendix C: macro fallback
 
-Use the CNCjs macros only when the Probe widget is unavailable. They send the same G-code as the widget's buttons with default settings, but nothing locks the setter buttons, prompts or reads the result: run **6 Setter press test** yourself and read the `$#` lines in the console. Nothing sets the Tool Change Policy either: check that the Tool widget shows **Ignore M6 commands (Default)**.
+Use the CNCjs macros only when the Probe widget is unavailable. They keep the original `G21`/`G54`-only probing sequence, and nothing locks the setter buttons, prompts or reads the result: run **6 Setter press test** yourself and read the `$#` lines in the console. Nothing sets the Tool Change Policy either: check that the Tool widget shows **Ignore M6 commands (Default)**.
 
 Without the widget there is no touch indicator, and `[PRB:…:1]` in the console appears for either input. So during macro 6, prove that the setter fired in one of two ways:
 
@@ -533,4 +533,4 @@ FluidNC won't probe slower than about 12 mm/min, measured: 1 mm took 5 s at both
 | `M6` without `%wait`, CNCjs 1.11.5 with a planner-modelling simulator | banner 3.6 s after the previous resume, while the facing ran another 150 s |
 | `%wait` before the `M6`, same simulator | paused at 154 s with the machine Idle |
 | cncjs-probe 0.2.1 joining with CNCjs on "Send M6 commands", integration test | policy set back to Ignore M6 commands; Setup reads **M6 policy: Ignore M6** |
-| cncjs-probe 0.2.2 in `G20` with reload and `G55` switch, integration test | Zero X, Setter press test, Z zero + setter reference, and Measure tool all preserve `G20`; iframe reload re-verifies `#<_cncjs_setter_ok>` back to **Setter: passed**; switching to `G55` shows `Work Z0 (G55 Z)` and **Wrong WCS** |
+| cncjs-probe 0.2.3 in `G20` with reload and `G55` switch, integration test | Zero X (showing `Probing finished: work zero updated.`), Setter press test, Z zero + setter reference, and Measure tool all preserve `G20`; iframe reload re-verifies `#<_cncjs_setter_ok>` back to **Setter: passed**; switching to `G55` shows `Work Z0 (G55 Z)` and **Wrong WCS** |

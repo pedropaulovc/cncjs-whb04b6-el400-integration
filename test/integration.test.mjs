@@ -879,7 +879,7 @@ test('real CNCjs probe widget zeroes X, runs the setter-reference tool change an
   await withRealWidgets(t, 'probe');
 });
 
-// cncjs-probe 0.2.2 against the simulator: its blocks use FluidNC's latched
+// cncjs-probe 0.2.3 against the simulator: its blocks use FluidNC's latched
 // trigger (#5061-5063), [ ] expressions, named parameters (#<_metric>,
 // #<_probe_metric>, #<_cncjs_setter_ok>), EXISTS/D debug output, G10 L2 P0 into
 // the active WCS and G59.3, and o-word interlocks, evaluated as FluidNC 4.1.1 does.
@@ -911,8 +911,7 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   const simulator = async (command, reply) => {
     const answered = event(socket, 'serialport:read', line => line.startsWith(reply));
     socket.emit('command', 'SIMULATOR', 'gcode', command);
-    const [line] = await answered;
-    return line;
+    await answered;
   };
   // Query live controller modal state via raw writeln so CNCjs echoes [GC:...].
   const parserLine = async () => {
@@ -920,6 +919,15 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
     socket.emit('writeln', 'SIMULATOR', '$G');
     const [line] = await answered;
     return line;
+  };
+  // Switch units via the feeder, wait for live [GC:...] to confirm, and sync CNCjs state.
+  const ensureUnits = async units => {
+    const acked = event(socket, 'serialport:read', line => line === 'ok');
+    socket.emit('command', 'SIMULATOR', 'gcode', units);
+    await acked;
+    const gc = await parserLine();
+    assert.match(gc, new RegExp(`\\b${units}\\b`), `controller must be in ${units}`);
+    await poll(() => state().parserstate?.modal?.units).toBe(units);
   };
   // Through CNCjs's raw write, not its feeder: the simulator applies a $SIM
   // line at once while a block's probe or dwell holds its ACK, like a press.
@@ -964,8 +972,7 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   await expect(widget.locator('#tc-policy')).toHaveAttribute('data-state', 'pinned');
   assert.equal(await toolPolicy(), 0);
   // (a) Zero X from the bottom left corner while in G20: preserves G20 and writes active WCS (G54).
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G20\n$G');
-  await poll(() => state().parserstate?.modal?.units).toBe('G20');
+  await ensureUnits('G20');
   await button('Zero').click({ timeout: 15000 });
   await button('X').click();
   await button('BL').click();
@@ -981,8 +988,7 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   await expect(touch).toHaveAttribute('data-touch', 'probe');
   await move('G53 G0 X0', [0, 0, -35]);
   await expect(touch).toHaveAttribute('data-touch', 'none');
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G20\n$G');
-  await poll(() => state().parserstate?.modal?.units).toBe('G20');
+  await ensureUnits('G20');
   await expect(start).toBeEnabled();
   const prbLine = event(socket, 'serialport:read', line => /^\[PRB:.*:1\]$/.test(line), 60000);
   await start.click();
@@ -995,6 +1001,7 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   await poll(() => workOffset()[0], { timeout: 60000 }).toBeCloseTo(triggerX + tipRadius, 2);
   await idleAt([stock.xMin - 2, 0, -35]);
   await expect(button('Probe')).toBeEnabled({ timeout: 15000 });
+  await expect(widget.locator('#message')).toHaveText('Probing finished: work zero updated.');
   const zeroGc = await parserLine();
   assert.match(zeroGc, /\bG20\b/, 'Zero X must preserve G20');
   assert.match(zeroGc, /\bG54\b/, 'Zero X must preserve active WCS');
@@ -1042,8 +1049,7 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   await move('G21 G53 G0 Z-5', [px, py, -5]);
   await move(`G53 G0 X${stock.xMin + 20} Y0`, [stock.xMin + 20, 0, -5]);
   await move(`G53 G0 Z${stock.top + 5}`, [stock.xMin + 20, 0, stock.top + 5]);
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G20\n$G');
-  await poll(() => state().parserstate?.modal?.units).toBe('G20');
+  await ensureUnits('G20');
   const tapCreep = creeping(stock.top + 5);
   const dwell = event(socket, 'serialport:write', line => line.trim() === 'G4 P2', 30000);
   const tapReport = event(socket, 'serialport:read', line => /^<[^>]*\|Pn:[A-Z]*P/.test(line), 30000);
@@ -1084,11 +1090,12 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   const measureGc = await parserLine();
   assert.match(measureGc, /\bG20\b/, 'Measure tool must preserve G20');
 
-  // (d) Reload the widget iframe: setter state persists and re-verifies via FluidNC's
-  // volatile #<_cncjs_setter_ok> marker without requiring a new Setter press test.
-  await page.evaluate(() => {
-    document.querySelector('iframe[name="probe"]').contentWindow.location.reload();
-  });
+  // (d) Reload the widget iframe: wait for full navigation and FluidNC's
+  // D#<_cncjs_setter_ok> reply so verification is proven on the reloaded document.
+  const probeFrame = page.frame({ name: 'probe' });
+  const verified = event(socket, 'serialport:read', line => line.startsWith('[MSG:INFO: Value is '), 15000);
+  await probeFrame.goto(probeFrame.url(), { waitUntil: 'load' });
+  await verified;
   await expect(widget.locator('#tc-policy')).toHaveText('M6 policy: Ignore M6', { timeout: 15000 });
   await expect(setterCheck).toHaveText('Setter: passed', { timeout: 15000 });
   await expect(button('Measure tool')).toBeEnabled();
