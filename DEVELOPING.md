@@ -45,13 +45,17 @@ and physical motion still require the operator checks in the README.
 
 The probe scenario sets CNCjs's Tool Change Policy to "Send M6 commands"
 through `/api/tool`, embeds `/probe/`, and checks that the widget sets the policy
-back to "Ignore M6 commands" and shows `M6 policy: Ignore M6`. It then runs a
-bottom-left Zero X against the simulated stock, with the connection test lighting
-the touch indicator for `Pn:P` before **Start probe** enables, and checks G54 X
-(latched trigger plus tip radius). On the Tool change tab it runs the **Setter
-press test** (`Pn:T`), **Z zero + setter reference** with a simulated stylus tap,
-and **Measure tool** with a 3 mm longer tool, checking G54 Z, R and the length
-difference in the Reference panel.
+back to "Ignore M6 commands" and shows `M6 policy: Ignore M6`. With the machine
+in `G20`, it runs a bottom-left Zero X against the simulated stock (connection
+test lighting the touch indicator for `Pn:P` before **Start probe** enables) and
+checks that G54 X updates (latched trigger plus tip radius) while `G20` stays
+active. On the Tool change tab it runs the **Setter press test** (`Pn:T`),
+**Z zero + setter reference** with a simulated stylus tap, and **Measure tool**
+with a 3 mm longer tool—checking work Z0, R, the length difference in the
+Reference panel, and `G20` preservation after each step. It then reloads the
+widget iframe to verify setter persistence via FluidNC's volatile
+`#<_cncjs_setter_ok>` marker, and switches to `G55` to verify the active WCS
+label and `Wrong WCS` reference state.
 
 Publish pendant, EL400, conversational, dechatter or probe widget changes as an npm
 release from the respective repository before updating this integration. Install

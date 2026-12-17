@@ -63,6 +63,12 @@ const UNKNOWN_OPERATOR = 173;
 const FLOW_SYNTAX = 176;
 // FluidNC Parameters.cpp numbered parameters: first of three (X, Y, Z) per coordinate system.
 const COORDINATE_PARAMETERS = WORK_COORDINATE_SYSTEMS.map((_, i) => 5221 + 20 * i);
+// FluidNC Parameters.cpp predefined read-only named parameters.
+const PREDEFINED_NAMED_PARAMS = new Map([
+  ['_METRIC', sim => (sim.units === 'G21' ? 1 : 0)],
+  ['_IMPERIAL', sim => (sim.units === 'G20' ? 1 : 0)],
+]);
+const NAMED_PARAM_NAME = /^[A-Z0-9_]+$/;
 // `$/probe` on the user's FluidNC 4.1.1 (Configuration/RuntimeSetting.cpp dumps the section;
 // Generator.h quotes values that contain a colon).
 const PROBE_CONFIG = ['/probe:', "  pin: 'gpio.5:low:pu'", "  toolsetter_pin: 'gpio.21:pu'",
@@ -134,6 +140,8 @@ class GrblSimulator {
     this.probeReport = { position: [0, 0, 0], result: 'missed' };
     // Virtual inputs, reported as FluidNC's Pn:P (probe) and Pn:T (toolsetter).
     this.inputBoxes = { PROBE: null, TOOLSETTER: null };
+    // FluidNC Parameters.cpp global_named_params: volatile RAM, persists across soft reset.
+    this.globalParams = new Map();
     this.buffer = '';
     this.inputState = 'collecting';
     this.reset();
@@ -159,6 +167,7 @@ class GrblSimulator {
     this.spindleOverride = 100;
     this.buffer = '';
     this.inputState = 'collecting';
+    this.localParams = new Map();
     // Open o-word if blocks, innermost last (FluidNC flowcontrol_init on reset).
     this.flow = [];
     this.send("Grbl 1.1h ['$' for help]");
@@ -235,20 +244,55 @@ class GrblSimulator {
     return undefined;
   }
 
-  // FluidNC read_number at text[at]: a literal, a #parameter (#5063, ##n, #[expr])
-  // or a [bracket expression], optionally negated. -> { value, at } or { error }.
+  namedParameter(name) {
+    const predefined = PREDEFINED_NAMED_PARAMS.get(name);
+    if (predefined) return predefined(this);
+    return name.startsWith('_') ? this.globalParams.get(name) : this.localParams.get(name);
+  }
+
+  setNamedParameter(name, value) {
+    if (name.startsWith('_')) this.globalParams.set(name, value);
+    else this.localParams.set(name, value);
+  }
+
+  // FluidNC `<name>` inside `#<name>`, at `text[at] === '<'`.
+  readNamedParam(text, at) {
+    if (text[at] !== '<') return { error: BAD_NUMBER };
+    const close = text.indexOf('>', at + 1);
+    if (close <= at + 1) return { error: BAD_NUMBER };
+    const name = text.slice(at + 1, close);
+    if (!NAMED_PARAM_NAME.test(name)) return { error: BAD_NUMBER };
+    return { name, at: close + 1 };
+  }
+
+  // FluidNC read_number at text[at]: a literal, a #parameter (#5063, ##n, #[expr],
+  // #<name>), EXISTS[#<name>], or a [bracket expression], optionally negated.
+  // -> { value, at } or { error }.
   // `mode` 'check' parses the syntax only: parameters read as 0 and arithmetic
   // errors yield 0, so the result depends on no machine state.
   readValue(text, at, mode = 'evaluate') {
     const c = text[at];
+    if (text.startsWith('EXISTS[', at)) {
+      if (text[at + 7] !== '#') return { error: BAD_NUMBER };
+      const parsed = this.readNamedParam(text, at + 8);
+      if (parsed.error || text[parsed.at] !== ']') return { error: BAD_NUMBER };
+      const value = mode === 'check' ? 0 : Number(this.namedParameter(parsed.name) !== undefined);
+      return { value, at: parsed.at + 1 };
+    }
     if (c === '#') {
+      if (text[at + 1] === '<') {
+        const parsed = this.readNamedParam(text, at + 1);
+        if (parsed.error) return parsed;
+        const value = mode === 'check' ? 0 : this.namedParameter(parsed.name);
+        return value === undefined ? { error: BAD_NUMBER } : { value, at: parsed.at };
+      }
       const id = text[at + 1] === '#' || text[at + 1] === '[' ? this.readValue(text, at + 1, mode) : this.readLiteral(text, at + 1);
       if (id.error) return id;
       const value = mode === 'check' ? 0 : this.parameter(id.value);
       return value === undefined ? { error: BAD_NUMBER } : { value, at: id.at };
     }
     if (c === '[') return this.expression(text, at, mode);
-    if ((c === '-' || c === '+') && (text[at + 1] === '#' || text[at + 1] === '[')) {
+    if ((c === '-' || c === '+') && (text[at + 1] === '#' || text[at + 1] === '[' || text.startsWith('EXISTS[', at + 1))) {
       const operand = this.readValue(text, at + 1, mode);
       return operand.error || c === '+' ? operand : { value: -operand.value, at: operand.at };
     }
@@ -296,18 +340,31 @@ class GrblSimulator {
     }
   }
 
-  // The block's words in order, values evaluated. -> [[letter, value], ...] or an error code.
-  words(source, mode = 'evaluate') {
+  // The block's words and `#<name>=<value>` assignments in order, values evaluated.
+  // -> { words: [[letter, value], ...], assignments: [[name, value], ...] } or an error code.
+  parseBlock(source, mode = 'evaluate') {
     const words = [];
+    const assignments = [];
     for (let at = 0; at < source.length;) {
       const letter = source[at];
+      if (letter === '#') {
+        const parsed = this.readNamedParam(source, at + 1);
+        if (parsed.error) return parsed.error;
+        if (source[parsed.at] !== '=' || PREDEFINED_NAMED_PARAMS.has(parsed.name)) return BAD_NUMBER;
+        const rhs = this.readValue(source, parsed.at + 1, mode);
+        if (rhs.error) return rhs.error;
+        if (mode !== 'check' && !Number.isFinite(rhs.value)) return INVALID_RESULT;
+        assignments.push([parsed.name, rhs.value]);
+        at = rhs.at;
+        continue;
+      }
       if (letter < 'A' || letter > 'Z') return BAD_NUMBER;
       const read = this.readValue(source, at + 1, mode);
       if (read.error) return read.error;
       words.push([letter, read.value]);
       at = read.at;
     }
-    return words;
+    return { words, assignments };
   }
 
   // Whether a block is a G10 or a probe cycle, which run only once queued motion
@@ -315,8 +372,9 @@ class GrblSimulator {
   // are evaluated once, after that synchronization, against the final position.
   synchronizes(source, kind) {
     if (kind !== 'Run') return false;
-    const words = this.words(source, 'check');
-    if (!Array.isArray(words)) return false;
+    const parsed = this.parseBlock(source, 'check');
+    if (typeof parsed === 'number') return false;
+    const { words } = parsed;
     const codes = gcodes(words);
     if (codes.includes('G10')) return true;
     const mode = codes.find(c => MOTION_MODES.includes(c)) || this.mode;
@@ -467,11 +525,14 @@ class GrblSimulator {
     if (this.queue.length >= 15) return this.defer(raw, 'planner-full');
     const source = kind === 'Jog' ? line.slice(3) : line;
     if ((this.motion || this.queue.length) && this.synchronizes(source, kind)) return this.defer(raw, 'synchronizing');
-    const words = this.words(source);
-    if (!Array.isArray(words)) return error(words);
+    const parsed = this.parseBlock(source);
+    if (typeof parsed === 'number') return error(parsed);
+    const { words, assignments } = parsed;
+    if (kind === 'Jog' && assignments.length) return error(20);
     const codes = gcodes(words);
     if (codes.some(c => ![...MOTION_MODES, ...WORK_COORDINATE_SYSTEMS, 'G4', 'G10', 'G17', 'G20', 'G21', 'G40', 'G43.1', 'G49', 'G53', 'G90', 'G91', 'G94', 'M3', 'M4', 'M5', 'M7', 'M8', 'M9'].includes(c))) return error(20);
-    if (words.some(([letter]) => !'GMXYZFSLPN'.includes(letter))) return error(20);
+    const allowedLetters = kind === 'Jog' ? 'GMXYZFSLPN' : 'GMXYZFSLPND';
+    if (words.some(([letter]) => !allowedLetters.includes(letter))) return error(20);
     if (kind === 'Jog' && codes.some(c => !['G20', 'G21', 'G90', 'G91', 'G53'].includes(c))) return error(20);
     const letters = words.filter(([letter]) => !'GM'.includes(letter)).map(([letter]) => letter);
     if (new Set(letters).size !== letters.length) return error(25);
@@ -483,7 +544,7 @@ class GrblSimulator {
     if (codes.includes('G4')) {
       // Limited standalone dwell, including CNCjs's trailing G4P0.5 barrier.
       // GRBL mc_dwell synchronizes the planner and completes before its line ACK.
-      if (codes.length !== 1 || words.some(([letter]) => !'GPN'.includes(letter))) return error(20);
+      if (codes.length !== 1 || assignments.length || words.some(([letter]) => !'GPN'.includes(letter))) return error(20);
       if (values.P === undefined) return error(28);
       if (!Number.isFinite(values.P) || values.P < 0) return error(4);
       this.queue.push({ target: previous, dwellSeconds: values.P, kind: 'Idle' });
@@ -545,6 +606,8 @@ class GrblSimulator {
       if (codes.includes('M7')) this.coolantMode = ['flood', 'both'].includes(this.coolantMode) ? 'both' : 'mist';
       if (codes.includes('M8')) this.coolantMode = ['mist', 'both'].includes(this.coolantMode) ? 'both' : 'flood';
       if (codes.includes('M9')) this.coolantMode = 'off';
+      for (const [name, value] of assignments) this.setNamedParameter(name, value);
+      if (values.D !== undefined) this.send(`[MSG:INFO: Value is ${values.D.toFixed(3)}]`);
     }
     if (!moves) return ok();
     const rapidRate = length === 0 ? Math.max(...MAX_AXIS_RATES)
