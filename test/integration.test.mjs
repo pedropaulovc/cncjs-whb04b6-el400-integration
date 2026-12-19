@@ -879,7 +879,7 @@ test('real CNCjs probe widget zeroes X, runs the setter-reference tool change an
   await withRealWidgets(t, 'probe');
 });
 
-// cncjs-probe 0.2.3 against the simulator: its blocks use FluidNC's latched
+// cncjs-probe 0.2.4 against the simulator: its blocks use FluidNC's latched
 // trigger (#5061-5063), [ ] expressions, named parameters (#<_metric>,
 // #<_probe_metric>, #<_cncjs_setter_ok>), EXISTS/D debug output, G10 L2 P0 into
 // the active WCS and G59.3, and o-word interlocks, evaluated as FluidNC 4.1.1 does.
@@ -1077,7 +1077,7 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   const longer = 3;
   await simulator(`$SIM/toolsetter=${setter.x},${setter.y},${setter.top + longer}`, '[SIM/TOOLSETTER:');
   await button('Measure tool').click();
-  await expect(widget.locator('#message')).toHaveText('Tool measured: work Z0 moved with the tool length.', { timeout: 60000 });
+  await expect(widget.locator('#message')).toHaveText('Tool measured: work Z0 in every WCS (G54-G59) moved with the tool length.', { timeout: 60000 });
   await expect(widget.locator('#tc-state')).toHaveText('OK');
   await expect(widget.locator('#tc-workz')).toHaveText((stock.top + longer).toFixed(3));
   await expect(widget.locator('#tc-r')).toHaveText((setter.top - stock.top).toFixed(3));

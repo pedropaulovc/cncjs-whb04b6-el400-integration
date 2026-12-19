@@ -8,7 +8,9 @@ npm run test:integration
 
 Unit tests exercise the GRBL protocol, simulated probing (`G38.2`–`G38.5`
 against the virtual probe and toolsetter inputs, work offsets and tool length
-offsets) and simulated serial isolation. The
+offsets), the installed probe widget's Setter reference and Measure tool blocks
+and the fallback macros 3 and 5 across `G54`/`G55` tool changes, and simulated
+serial isolation. The
 integration test starts the real CNCjs server, checks widget assets, opens the
 simulator, exercises the pendant's session after G20, and checks machine/work
 coordinates through Socket.IO. It also boots both widgets in Chromium and checks

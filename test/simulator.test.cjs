@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { GrblSimulator } = require('../simulator/grbl.cjs');
 
 function machine() {
@@ -886,6 +889,97 @@ test('active WCS #[5203 + #5220 * 20] and #5220 bounds guard work on G55 and ala
   sim.tick(5);
   assert.equal(sim.state, 'Alarm');
   assert.ok(lines.includes('ALARM:5'));
+});
+
+// The installed cncjs-probe's Tool change blocks (its published web/ directory).
+async function probeBlocks() {
+  const lib = path.join(path.dirname(require.resolve('cncjs-probe/package.json')), 'web', 'lib', 'setter-reference.js');
+  const { toolChangeBlocks, DEFAULT_TOOL_CHANGE } = await import(pathToFileURL(lib).href);
+  const { blocks, reason } = toolChangeBlocks(DEFAULT_TOOL_CHANGE);
+  assert.equal(reason, undefined);
+  return { blocks, setter: DEFAULT_TOOL_CHANGE };
+}
+
+// Streams a block one line per ACK, as CNCjs's feeder does, stopping at an error
+// or alarm, then lets the motion finish. -> 'ok', 'error:n' or 'ALARM:n'.
+function runBlock(sim, lines, block) {
+  for (const text of block) {
+    const before = lines.length;
+    sim.input(Buffer.from(text + '\n'));
+    const reply = () => lines.slice(before).find(line => /^(ok|error:\d+|ALARM:\d+)$/.test(line));
+    for (let t = 0; t < 3000 && !reply(); t++) sim.tick(0.1);
+    const alarm = lines.slice(before).find(line => line.startsWith('ALARM:'));
+    if (alarm || reply() !== 'ok') return alarm || reply();
+  }
+  for (let t = 0; t < 3000 && sim.state !== 'Idle'; t++) sim.tick(0.1);
+  return sim.state === 'Idle' ? 'ok' : sim.state;
+}
+
+test('cncjs-probe Measure tool shifts the Z of every WCS G54-G59 by the tool length difference', async () => {
+  const { sim, command, lines } = machine();
+  const { blocks, setter } = await probeBlocks();
+  const z = system => +sim.offsets[system][2].toFixed(3);
+  const reference = () => sim.offsets[8].map(n => +n.toFixed(3));
+  const toolsetter = top => command(`$SIM/toolsetter=${setter.setterX},${setter.setterY},${top}`);
+  // Tool A: G54 Z0 and G55 Z0 set on their stock tops; the setter triggers at -200.
+  command('G21 G10 L2 P1 X10 Y20 Z-180');
+  command('G10 L2 P2 X30 Y40 Z-120');
+  command('G20 G55');
+  toolsetter(-200);
+  assert.equal(runBlock(sim, lines, blocks.reference), 'ok');
+  assert.deepEqual(reference(), [-120, 2, -80], 'G59.3: G55 Z copy, G55, R = -200 - -120');
+
+  // Tool B sticks out 3 mm further: the setter triggers at -197.
+  toolsetter(-197);
+  assert.equal(runBlock(sim, lines, blocks.measure), 'ok');
+  assert.equal(z(1), -117, 'active G55 Z = trigger - R');
+  assert.equal(z(0), -177, 'G54 Z moved by the same 3 mm');
+  assert.deepEqual([2, 3, 4, 5].map(z), [3, 3, 3, 3], 'never-set G56-G59 move by 3 mm too');
+  assert.deepEqual(sim.offsets[0].slice(0, 2), [10, 20], 'X and Y stay');
+  assert.deepEqual(sim.offsets[1].slice(0, 2), [30, 40]);
+  assert.deepEqual(reference(), [-117, 2, -80], 'the copy follows G55 Z; R and its WCS stay');
+  assert.equal(sim.units, 'G20', 'G20 restored');
+  assert.equal(sim.wcs, 1, 'still in G55');
+
+  // Back in G54 the reference belongs to G55: Measure stops at its interlock, before any write.
+  command('G54');
+  const offsets = JSON.stringify(sim.offsets);
+  assert.equal(runBlock(sim, lines, blocks.measure), 'ALARM:5');
+  assert.equal(JSON.stringify(sim.offsets), offsets, 'the interlock writes nothing');
+  sim.input(Buffer.from([0x18]));
+  command('$X');
+  command('G20 G54');
+
+  // Setter reference with tool B in G54 needs no Z touch-off: G54 Z already matches it.
+  assert.equal(runBlock(sim, lines, blocks.reference), 'ok');
+  assert.equal(z(0), -177);
+  assert.deepEqual(reference(), [-177, 1, -20]);
+
+  // Tool C is 2 mm shorter than B: Measure in G54 runs without ALARM 5 and moves every WCS down 2 mm.
+  toolsetter(-199);
+  const before = lines.length;
+  assert.equal(runBlock(sim, lines, blocks.measure), 'ok');
+  assert.ok(!lines.slice(before).some(line => line.startsWith('ALARM:')));
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(z), [-179, -119, 1, 1, 1, 1]);
+  assert.deepEqual(reference(), [-179, 1, -20]);
+  assert.equal(sim.units, 'G20');
+});
+
+test('fallback macro 5 sets G54 Z and moves G55-G59 Z by the tool length difference', () => {
+  const { sim, command, lines } = machine();
+  // CNCjs strips ( ) comments before sending a macro's lines.
+  const macro = file => fs.readFileSync(path.join(__dirname, '..', 'docs', 'probing', 'macros', file), 'utf8')
+    .split(/\r?\n/).map(line => line.replace(/\([^)]*\)/g, '').trim()).filter(Boolean);
+  command('G10 L2 P1 Z-180');
+  command('G10 L2 P2 Z-120');
+  command('$SIM/toolsetter=-531.006,-150.781,-200');
+  assert.equal(runBlock(sim, lines, macro('3-setter-reference.nc')), 'ok');
+  assert.deepEqual(sim.offsets[8], [-180, 1, -20]);
+  // a tool 3 mm longer
+  command('$SIM/toolsetter=-531.006,-150.781,-197');
+  assert.equal(runBlock(sim, lines, macro('5-tool-change-measure.nc')), 'ok');
+  assert.deepEqual(sim.offsets.slice(0, 6).map(offset => +offset[2].toFixed(3)), [-177, -117, 3, 3, 3, 3]);
+  assert.deepEqual(sim.offsets[8].map(n => +n.toFixed(3)), [-177, 1, -20]);
 });
 
 test('CNCjs serial binding enumerates only simulator and rejects physical ports', async () => {

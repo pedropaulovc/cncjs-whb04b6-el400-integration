@@ -196,15 +196,22 @@ real plunger. It then replies with its `[SIM/...]` line only, with no `ok` or
 The probe widget's blocks rely on FluidNC 4.1.1 features, which the simulator
 answers the same way:
 
-- `#5061`–`#5063` read the last probe trigger and `#5221`–`#5383` the G54–G59.3
-  offsets, in machine coordinates and the current units. Reading an unknown
-  parameter such as `#1` is `error:2`.
+- `#5061`–`#5063` read the last probe trigger, `#5220` the active WCS (1–9)
+  and `#5221`–`#5383` the G54–G59.3 offsets, in machine coordinates and the
+  current units; `#[expr]` reads a computed parameter number, as in
+  `#[5203 + #5220 * 20]` (active WCS Z). Reading an unknown parameter such as
+  `#1` is `error:2`.
 - A word value can be a `[ ]` expression with `+ - * / ** MOD`, the comparisons
   `EQ NE GT GE LT LE`, `AND OR XOR` and nested brackets, as in
   `G10 L2 P1 X[#5061 + 1.4515]`.
-- `G10 L2 Pn` stores machine coordinates in a work offset, `P1`–`P9` being
-  G54–G59.3. `$#` lists G54 to G59.3, then G28, G30, G92, `[TLO:x,y,z]` and
-  `[PRB:x,y,z:n]`.
+- `#<name>=value` sets a named parameter and `#<name>` reads it; `_` names are
+  global and survive a soft reset. `#<_metric>` reads 1 in `G21`, `EXISTS[#<name>]`
+  tests a name and `D<expr>` prints `[MSG:INFO: Value is …]`. Measure tool keeps
+  the tool length difference in `#<_probe_tool_delta>` while it moves every
+  WCS's Z by it.
+- `G10 L2 Pn` stores machine coordinates in a work offset, `P0` being the active
+  one and `P1`–`P9` G54–G59.3. `$#` lists G54 to G59.3, then G28, G30, G92,
+  `[TLO:x,y,z]` and `[PRB:x,y,z:n]`.
 - `o100 if [...]` … `o100 elseif [...]` … `o100 else` … `o100 endif` runs one
   branch; skipped lines still reply `ok`. Loops and subroutines are not modeled.
 - `$/probe` lists the machine's FluidNC probe settings.

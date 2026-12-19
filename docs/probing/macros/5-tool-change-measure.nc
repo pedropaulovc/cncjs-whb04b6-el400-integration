@@ -15,8 +15,18 @@ G91 G38.2 Z-265 F800
 G0 Z2
 G38.2 Z-5 F30
 G90
-(New G54 Z = trigger height minus setter reference; refresh the interlock copy)
+(Length difference = new G54 Z minus old G54 Z, worked out before any offset is written)
+#<_probe_tool_delta>=[#5063 - #5383 - #5223]
+(New G54 Z = trigger height minus setter reference, written first: if the macro stops after it)
+(G54 Z no longer equals the interlock copy, so the interlock refuses a rerun that would move G55-G59 twice)
 G10 L2 P1 Z[#5063 - #5383]
+(G55-G59 Z move by the same difference, so their Z0 stays right for the new tool)
+G10 L2 P2 Z[#5243 + #<_probe_tool_delta>]
+G10 L2 P3 Z[#5263 + #<_probe_tool_delta>]
+G10 L2 P4 Z[#5283 + #<_probe_tool_delta>]
+G10 L2 P5 Z[#5303 + #<_probe_tool_delta>]
+G10 L2 P6 Z[#5323 + #<_probe_tool_delta>]
+(Refresh the interlock copy)
 G10 L2 P9 X[#5223]
 G53 G0 Z-5
 $#
