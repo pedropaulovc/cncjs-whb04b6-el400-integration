@@ -207,8 +207,8 @@ answers the same way:
 - `#<name>=value` sets a named parameter and `#<name>` reads it; `_` names are
   global and survive a soft reset. `#<_metric>` reads 1 in `G21`, `EXISTS[#<name>]`
   tests a name and `D<expr>` prints `[MSG:INFO: Value is …]`. Measure tool keeps
-  the tool length difference in `#<_probe_tool_delta>` while it moves every
-  WCS's Z by it.
+  the tool length difference in `#<_probe_tool_delta>` while it moves the Z of
+  `G54`–`G59` by it (never `G59.1`–`G59.3`).
 - `G10 L2 Pn` stores machine coordinates in a work offset, `P0` being the active
   one and `P1`–`P9` G54–G59.3. `$#` lists G54 to G59.3, then G28, G30, G92,
   `[TLO:x,y,z]` and `[PRB:x,y,z:n]`.

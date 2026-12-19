@@ -1072,8 +1072,14 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   const refGc = await parserLine();
   assert.match(refGc, /\bG20\b/, 'Z zero + setter reference must preserve G20');
 
+  // G55 Z0 set with the same tool: G10 L2 in G20, so -4 in is -101.6 mm.
+  const g55Z = -101.6;
+  const g55Set = event(socket, 'serialport:read', line => line === 'ok');
+  socket.emit('command', 'SIMULATOR', 'gcode', 'G10 L2 P2 Z-4');
+  await g55Set;
+
   // Measure tool in G20: a tool 3 mm longer triggers the setter 3 mm higher, so
-  // active WCS Z rises by 3 mm and G20 is restored.
+  // active WCS Z rises by 3 mm, the inactive G55 Z with it, and G20 is restored.
   const longer = 3;
   await simulator(`$SIM/toolsetter=${setter.x},${setter.y},${setter.top + longer}`, '[SIM/TOOLSETTER:');
   await button('Measure tool').click();
@@ -1101,10 +1107,13 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   await expect(button('Measure tool')).toBeEnabled();
   await expect(widget.locator('#tc-state')).toHaveText('OK');
 
-  // (e) Switching to G55 shows the active WCS label and flags Wrong WCS for the G54 reference.
+  // (e) Switching to G55 shows the active WCS label, G55 Z moved by the same 3 mm
+  // through real CNCjs, and Wrong WCS for the G54 reference.
   socket.emit('command', 'SIMULATOR', 'gcode', 'G55\n$G');
   await poll(() => state().parserstate?.modal?.wcs).toBe('G55');
   await expect(widget.locator('#tc-workz-label')).toHaveText('Work Z0 (G55 Z)', { timeout: 15000 });
+  await expect(widget.locator('#tc-workz')).toHaveText((g55Z + longer).toFixed(3));
+  await poll(() => workOffset()[2]).toBeCloseTo(g55Z + longer, 3);
   await expect(widget.locator('#tc-state')).toHaveText('Wrong WCS');
   await expect(reference).toHaveAttribute('data-state', 'wrong-wcs');
   socket.emit('command', 'SIMULATOR', 'gcode', 'G21 G54\n$G');
