@@ -912,8 +912,8 @@ function runBlock(sim, lines, block) {
     let answer = reply();
     for (let t = 0; t < 3000 && !answer; t++) { sim.tick(0.1); answer = reply(); }
     if (!answer) return 'timeout';
-    const alarm = lines.slice(before).find(line => line.startsWith('ALARM:'));
-    if (alarm || answer !== 'ok') return alarm || answer;
+    // the simulator sends ALARM:n before a probe cycle's ok, so an alarm is the first reply
+    if (answer !== 'ok') return answer;
   }
   for (let t = 0; t < 3000 && sim.state !== 'Idle'; t++) sim.tick(0.1);
   return sim.state === 'Idle' ? 'ok' : sim.state;
@@ -922,8 +922,8 @@ function runBlock(sim, lines, block) {
 test('cncjs-probe Measure tool shifts the Z of every WCS G54-G59 by the tool length difference', async () => {
   const { sim, command, lines } = machine();
   const { blocks, setter } = await probeBlocks();
-  const z = system => +sim.offsets[system][2].toFixed(3);
-  const reference = () => sim.offsets[8].map(n => +n.toFixed(3));
+  const z = system => +sim.offsets[system][2].toFixed(3) || 0;
+  const reference = () => sim.offsets[8].map(n => +n.toFixed(3) || 0);
   const toolsetter = top => command(`$SIM/toolsetter=${setter.setterX},${setter.setterY},${top}`);
   // Tool A: G54 Z0 and G55 Z0 set on their stock tops; the setter triggers at -200.
   command('G21 G10 L2 P1 X10 Y20 Z-180');
@@ -974,7 +974,7 @@ test('fallback macro 5 sets G54 Z and moves G55-G59 Z by the tool length differe
   // CNCjs strips ( ) comments before sending a macro's lines.
   const macro = file => fs.readFileSync(path.join(__dirname, '..', 'docs', 'probing', 'macros', file), 'utf8')
     .split(/\r?\n/).map(line => line.replace(/\([^)]*\)/g, '').trim()).filter(Boolean);
-  const round = offsets => offsets.map(offset => offset.map(n => +n.toFixed(3)));
+  const round = offsets => offsets.map(offset => offset.map(n => +n.toFixed(3) || 0));
   command('G10 L2 P1 X10 Y20 Z-180');
   command('G10 L2 P2 X30 Y40 Z-120');
   command('G10 L2 P7 X1 Y2 Z3');

@@ -1072,10 +1072,12 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   const refGc = await parserLine();
   assert.match(refGc, /\bG20\b/, 'Z zero + setter reference must preserve G20');
 
-  // G55 Z0 set with the same tool: G10 L2 in G20, so -4 in is -101.6 mm.
+  // G55 Z0 set with the same tool: G10 L2 in G20, so -4 in is -101.6 mm. The $#
+  // after it reports G55 in mm ($13=0); waiting for that line, not a bare ok,
+  // proves the write landed before Measure.
   const g55Z = -101.6;
-  const g55Set = event(socket, 'serialport:read', line => line === 'ok');
-  socket.emit('command', 'SIMULATOR', 'gcode', 'G10 L2 P2 Z-4');
+  const g55Set = event(socket, 'serialport:read', line => /^\[G55:[^,\]]+,[^,\]]+,-101\.600\]$/.test(line));
+  socket.emit('command', 'SIMULATOR', 'gcode', 'G10 L2 P2 Z-4\n$#');
   await g55Set;
 
   // Measure tool in G20: a tool 3 mm longer triggers the setter 3 mm higher, so
