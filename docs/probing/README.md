@@ -1,7 +1,7 @@
 # Probing and tool changes: operator manual
 
 For Pedro's router: FluidNC 4.1.1 and CNCjs 1.11.5, with a XUNKUANER WP-500 3D probe and a Bobbercycle toolsetter.
-Version 2026-12-21. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07. The screenshots predate cncjs-probe 0.2.3 (they don't show the **M6 policy** line, the active WCS label or the Reference panel's drawing). Appendix D lists later checks and whether each ran on the machine or in the simulator.
+Version 2026-12-21. The procedure and numbers come from live runs on the machine on 2026-12-06 and 2026-12-07. The screenshots of the Probe widget and the console were retaken on 2026-12-21 with cncjs-probe 0.2.5 in the simulator, set up with this machine's setter position and the heights of the 2026-12-07 example: they read **SIMULATOR** where the machine shows **COM5**, and repeated touches agree exactly. The other screenshots are from the machine. Appendix D lists later checks and whether each ran on the machine or in the simulator.
 
 | Item | Value |
 | --- | --- |
