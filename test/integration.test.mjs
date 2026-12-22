@@ -879,7 +879,7 @@ test('real CNCjs probe widget zeroes X, runs the setter-reference tool change an
   await withRealWidgets(t, 'probe');
 });
 
-// cncjs-probe 0.2.4 against the simulator: its blocks use FluidNC's latched
+// cncjs-probe 0.2.5 against the simulator: its blocks use FluidNC's latched
 // trigger (#5061-5063), [ ] expressions, named parameters (#<_metric>,
 // #<_probe_metric>, #<_cncjs_setter_ok>), EXISTS/D debug output, G10 L2 P0 into
 // the active WCS and G59.3, and o-word interlocks, evaluated as FluidNC 4.1.1 does.
@@ -1092,6 +1092,8 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   await expect(widget.locator('#tc-before')).toHaveText(stock.top.toFixed(3));
   await expect(widget.locator('#tc-after')).toHaveText((stock.top + longer).toFixed(3));
   await expect(widget.locator('#tc-diff')).toHaveText(`The new tool is ${longer.toFixed(3)} mm longer than the previous one.`);
+  await expect(widget.locator('#tc-trigger')).toHaveText((setter.top + longer).toFixed(3));
+  await expect(widget.locator('#tc-map-delta-label')).toHaveText('\u0394 longer');
   await idleAt([setter.x, setter.y, -5]);
   expect(workOffset()[2]).toBeCloseTo(stock.top + longer, 3);
   await expect(button('Measure tool')).toBeEnabled({ timeout: 15000 });
@@ -1117,6 +1119,8 @@ async function exerciseProbe({ page, socket, base, token, browserErrors, state }
   await expect(widget.locator('#tc-workz')).toHaveText((g55Z + longer).toFixed(3));
   await poll(() => workOffset()[2]).toBeCloseTo(g55Z + longer, 3);
   await expect(widget.locator('#tc-state')).toHaveText('Wrong WCS');
+  await expect(widget.locator('#tc-trigger')).toHaveText('\u2014');
+  await expect(widget.locator('#tc-map-caption')).toHaveText('Reference is for G54');
   await expect(reference).toHaveAttribute('data-state', 'wrong-wcs');
   socket.emit('command', 'SIMULATOR', 'gcode', 'G21 G54\n$G');
   await poll(() => state().parserstate?.modal?.wcs).toBe('G54');
