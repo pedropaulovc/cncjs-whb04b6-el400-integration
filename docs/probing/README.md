@@ -1,11 +1,11 @@
 # Probing and tool changes: operator manual
 
 For Pedro's router: FluidNC 4.1.1 and CNCjs 1.11.5, with a XUNKUANER WP-500 3D probe and a Bobbercycle toolsetter.
-Version 2026-12-19. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07. The screenshots predate cncjs-probe 0.2.3 (they don't show the **M6 policy** line or active WCS label). Appendix D lists later checks and whether each ran on the machine or in the simulator.
+Version 2026-12-21. The procedure, numbers and screenshots come from live runs on the machine on 2026-12-06 and 2026-12-07. The screenshots predate cncjs-probe 0.2.3 (they don't show the **M6 policy** line, the active WCS label or the Reference panel's drawing). Appendix D lists later checks and whether each ran on the machine or in the simulator.
 
 | Item | Value |
 | --- | --- |
-| Where it runs | **Probe widget → Tool change** tab (cncjs-probe 0.2.4); XY zero on its **Zero** tab. The CNCjs macros are the fallback (Appendix C). |
+| Where it runs | **Probe widget → Tool change** tab (cncjs-probe 0.2.5); XY zero on its **Zero** tab. The CNCjs macros are the fallback (Appendix C). |
 | 3D probe | `Pn:P`, normally open, jack P5, `probe/pin: gpio.5:low:pu` |
 | Toolsetter | `Pn:T`, normally closed, Z jack P21, `probe/toolsetter_pin: gpio.21:pu` |
 | Toolsetter position (machine) | X −531.006, Y −150.781 |
@@ -90,7 +90,7 @@ Version 2026-12-19. The procedure, numbers and screenshots come from live runs o
 
    Settings are kept in the browser. If this browser ran an older version of the widget, its saved values are kept: check that **Effective tip diameter** reads 2.903 and **Slow find** reads 30. The tip diameter is calibrated at the Slow find feed (Appendix B).
 
-5. **Reference panel.** No setup. It fills in by itself once the machine is Idle: **Work Z0 (G54–G59 Z)** for the active WCS, **Setter reference R (G59.3 Z)**, **Tool length offset (TLO)** and **State**.
+5. **Reference panel.** No setup. It fills in by itself once the machine is Idle: **Work Z0 (G54–G59 Z)** for the active WCS, **Setter reference R (G59.3 Z)**, **Setter trigger (Z0 + R)** and **State**. The drawing above them shows where the setter sits relative to the stock top, and **All work offsets** lists the Z of `G54`–`G59`.
 6. **Check the setup** with **Status** (Tool change tab, Checks). It moves nothing and prints the probe pins and offsets in the console. It has to show exactly these pin lines and `TLO:0.000,0.000,0.000`.
 
    ![Status output](img/fig-console-status.png)
@@ -103,7 +103,7 @@ Version 2026-12-19. The procedure, numbers and screenshots come from live runs o
   ![Grbl widget modal groups](img/fig-grbl.png)
 
 - [ ] **Tool Change Policy:** the Tool widget shows **Ignore M6 commands (Default)**, and the Probe widget's **Setup** reads **M6 policy: Ignore M6**.
-- [ ] **Reference panel:** **State** reads **OK** once a reference exists, and the TLO is 0.000. **Unknown** means it was not read yet: click **Status**.
+- [ ] **Reference panel:** **State** reads **OK** once a reference exists, and there is no tool length offset (TLO) warning. **Unknown** means it was not read yet: click **Status**.
 - [ ] **Setter top is clean.** A chip on the button adds its thickness one-for-one to the next tool length.
 - [ ] **Setter press test**, after power-up, reset, or homing, before any setter search. Run it over the setter, e.g. right after **Go to tool change**, which is always available. It switches the spindle off first and preserves `G20`/`G21`.
   - The Setup line shows **Setter: not verified** and the note "Run the Setter press test first: the buttons that search for the setter stay off until it passes." The four setter buttons are greyed out.
@@ -164,7 +164,7 @@ The 3D probe has no separate daily test. **Z zero + setter reference** tests it 
    - the Z of every WCS `G54`–`G59` moves by the length difference, the active WCS Z is set to the new setter trigger − R, the interlock copy is refreshed, and the head goes up to −5.
 
    At the top of the console you'll see `G91 G38.2 Z0.1 F10` followed by `ok`. That line sits inside the interlock. The controller acknowledges it and skips it when the reference is valid.
-4. Check the result: "Tool measured: work Z0 in every WCS (G54-G59) moved with the tool length." The Reference panel shows **Previous work Z0**, **New work Z0** (labeled with the active WCS) and "The new tool is … mm longer/shorter than the previous one." **State** must read **OK**. A longer tool makes work Z0 higher (less negative); a shorter one makes it lower. Live examples (in G54, before cncjs-probe 0.2.4 also moved the other WCSs):
+4. Check the result: "Tool measured: work Z0 in every WCS (G54-G59) moved with the tool length." The Reference panel shows **Previous work Z0**, **New work Z0** (labeled with the active WCS) and "The new tool is … mm longer/shorter than the previous one." **State** must read **OK**. A longer tool makes work Z0 higher (less negative); a shorter one makes it lower. The panel also says how much longer or shorter the next tool can be and still be measured. Live examples (in G54, before cncjs-probe 0.2.4 also moved the other WCSs):
 
    | Day, R | Tool in | Setter trigger | New G54 Z |
    | --- | --- | --- | --- |
@@ -549,3 +549,4 @@ FluidNC won't probe slower than about 12 mm/min, measured: 1 mm took 5 s at both
 | cncjs-probe 0.2.4 Measure tool, simulator test with the installed package's blocks | tool A: G54 Z −180, G55 Z −120, Setter reference in `G55`; tool B 3 mm longer, Measure in `G55`: G54 Z −177, G55 Z −117, never-set G56–G59 Z 3, G59.3 −117, 2, −80, `G20` restored; back in `G54` Measure stops with ALARM:5 and writes nothing; Setter reference in `G54` with tool B (no touch-off) then tool C 2 mm shorter: no alarm, G54 Z −179, G55 Z −119 |
 | Macro 3 → swap → macro 5, simulator test | G54 Z −180 → −177 and G55 Z −120 → −117 for a 3 mm longer tool, X/Y and G59.1/G59.2 unchanged; G59.3 X follows G54 Z; stopped right after the G54 write, a rerun ends in ALARM:5 with nothing written |
 | cncjs-probe 0.2.4 Measure tool in `G54` through real CNCjs 1.11.5, integration test | inactive G55 Z −101.600 → −98.600 for a 3 mm longer tool, shown as `Work Z0 (G55 Z)` after switching to `G55` |
+| cncjs-probe 0.2.5 Reference panel through real CNCjs 1.11.5, integration test | setter trigger 3 mm higher and `Δ longer` in the drawing after Measure with a 3 mm longer tool; in `G55` with the `G54` reference the trigger is blank and the drawing says `Reference is for G54` |
